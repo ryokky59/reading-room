@@ -56,19 +56,19 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron
 | `created_at` | サーバーが受け取った時刻 |
 | `env` | `VERCEL_ENV`(`production` / `preview`)、無ければ `development`。プレビューも本番 DB に書くので、分析ではここで除く |
 | `session_id` | ブラウザのタブごとの乱数(再読み込みでは変わらない) |
-| `type` | イベントの種別。`open`(記事を開いた)、`leave`(記事での滞在とスクロール、下に説明)、操作のイベント(下の表) |
+| `type` | イベントの種別。`visit`(アプリを開いた、下に説明)、`open`(記事を開いた)、`leave`(記事での滞在とスクロール、下に説明)、操作のイベント(下の表) |
 | `device` | `phone`(ポインタが指 = `(pointer: coarse)`)/ `pc`。タブレットと開いた折りたたみも `phone` に入る(`vw` で分けられる) |
 | `layout` | `single`(一覧と記事が別画面)/ `split`(幅 600px 以上で横に並ぶ) |
 | `vw` / `vh` | 送った時の画面の幅と高さ(CSS px)。端末を後から分け直すのに使う |
 | `standalone` | ホーム画面から起動したか |
-| `screen` | 送った時の画面: `board` / `list` / `timeline`(新着の時系列、`/?v=t`)/ `article` / `read` / `feeds`。`open` と `leave` は `article`。操作のイベントは押したボタンのある画面(PC で記事の横の一覧で押したものは `list`、横が時系列なら `timeline`) |
-| `article_id` | 記事(`articles.id`)。記事が消えると null |
+| `screen` | 送った時の画面: `board` / `list` / `timeline`(新着の時系列、`/?v=t`)/ `article` / `read` / `feeds`。`open` と `leave` は `article`。`visit` は開いた(戻った)時の画面。操作のイベントは押したボタンのある画面(PC で記事の横の一覧で押したものは `list`、横が時系列なら `timeline`) |
+| `article_id` | 記事(`articles.id`)。記事が消えると null。`visit` では記事の画面でも null |
 | `source` | 記事をどこから開いたか(`open` のみ、下の表) |
 | `view_id` | 記事を 1 回開くごとの乱数。同じ閲覧中のイベントは同じ値を持つ。一覧の切り替えや再取得では変わらない。操作のイベントでは記事の画面で押したものだけに付く |
 | `dwell_ms` | `leave` のみ。記事を開いてからタブが見えていた時間の合計(ミリ秒)。隠れている間は進まない |
 | `active_ms` | `leave` のみ。最後にスクロール・キー・ポインタの入力があった時点の `dwell_ms`。`dwell_ms` との差が、操作せずに開いたままだった時間。何分で放置とみなすかは分析の側で決める。PC では横の一覧のスクロールやマウスを動かしただけでも進むので、スマホより大きめに出る |
 | `scroll_pct` | `leave` のみ。本文(`<main>`)のうち画面に入った最も下の位置の割合、0〜100。送った時点の本文の高さで割る(翻訳が伸びると下がることがある) |
-| `props` | 種別ごとの補足(JSON)。`leave` は `body_lang`(離れた時に見ていた本文、`ja` / `original`)。操作のイベントは下の表。`open` では null |
+| `props` | 種別ごとの補足(JSON)。`leave` は `body_lang`(離れた時に見ていた本文、`ja` / `original`)。`visit` は下に説明。操作のイベントは下の表。`open` では null |
 
 ### 種別
 
@@ -86,6 +86,13 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron
 `next`・`key`・`picks` 以外は直前の画面で決まる。ブラウザの戻る・進むで記事に入った場合も同じで、別の記事からなら `list`(その記事の URL が時系列のもの、`v=t` なら `timeline`)になる。「URL を追加」から開いた記事は `board` か `list` になる(`articles.feed_id IS NULL` で見分ける)。
 
 `leave` は記事を離れた時(別の記事へ、一覧へ、読了・スキップ、ブラウザの戻る)と、タブが隠れた時(`visibilitychange`)、ページが閉じられる時(`pagehide`)に、その閲覧の `open` と同じ `view_id` で送る。値は開いてからの累積なので、**同じ `view_id` の `leave` が何行かあれば最後の行を使う(`created_at` が最も新しい行。ほぼ同時に届いた行は `dwell_ms` が大きい方)**。iPhone でアプリを終了した時などは届かないことがあり、その閲覧は `open` だけが残る。
+
+`visit` はアプリを開いたことの記録で、記事を開かなくても残る(開かなかった日と、開いたが記事を選ばなかった日を分けるため)。画面は問わず、ボード・一覧・時系列・記事・読了一覧・フィードのどこでも送る。`article_id` と `view_id` は付けない(記事の画面でも null。訪問は閲覧ではない)。送るのは次の 2 つで、`props` の `via` で分かれる。
+
+- `via: "load"`: ページを読み込んだ時に 1 回(ハイドレーションの後)。`nav` に読み込み方(`navigate` / `reload` / `back_forward`、取れなければ無い)。再読み込みを除くなら `nav = 'reload'` の行を外す。記事の URL を直接開いた時は、この `visit` と `open`(`source=direct`)の両方が残る。アプリの中で画面を移っても(一覧・記事・時系列の切り替え、ブラウザの戻る・進む)増えない。
+- `via: "return"`: タブが 30 分以上隠れてから、また見えた時(ブラウザの戻るキャッシュから戻った時も同じ)。`away_ms` に隠れていた時間(ミリ秒、`Date.now()` の差)。30 分未満で戻った時は残らないので、もっと長い区切りで数えたい時は `away_ms` で絞る(短くはできない)。30 分は `src/lib/track.ts` の `RETURN_AFTER_MS`。
+
+iPhone がホーム画面アプリを裏で終了させていた場合は、戻っても `return` ではなく `load` になる。ハイドレーションの前に閉じた訪問は残らない(`open` も同じ)。
 
 操作のイベントは保存が成功した後に 1 回送る(失敗した時は送らない)。`article_id` は操作した記事。
 
@@ -123,7 +130,7 @@ DATABASE_URL="$(npx neonctl connection-string main --project-id round-feather-65
 
 例: `npx tsx scripts/export-activity.mts --from 2026-11-01 --env production,preview`
 
-表示されるもの: 最後のイベントの時刻、直近 14 日の日別の行数(日本時間。0 の日が続いたら記録が止まっている)、期間内の `open` のうち `leave` が届かなかった閲覧の割合。期間にイベントが無ければ「記録がありません」と出る(ファイルは書き、`views` と `actions` は空になる)。同じ PGlite のディレクトリを、動いているサーバー(`npm run dev`、E2E)と同時に開かないこと。
+表示されるもの: 最後のイベントの時刻、直近 14 日の日別の行数(日本時間。`visit` も数えるので、アプリを開いて記事を開かなかった日も 0 にはならない。0 の日が続いたら記録が止まっているか、アプリを開いていない)、期間内の `open` のうち `leave` が届かなかった閲覧の割合。期間にイベントが無ければ「記録がありません」と出る(ファイルは書き、`views` と `actions` は空になる)。同じ PGlite のディレクトリを、動いているサーバー(`npm run dev`、E2E)と同時に開かないこと。
 
 書き出したファイルには記事のタイトルとサイト名が入る。`.data/` の外に出さない(`.data/` は gitignore 済み)。どのファイルも `{ "meta": { 期間, env }, "rows": [...] }` の形。
 

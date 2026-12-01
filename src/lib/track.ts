@@ -148,3 +148,49 @@ export function noteScreen(screen: Screen | null, articleId: number | null, list
     lastList = list;
   }
 }
+
+/** How long the tab must have been hidden for its showing again to count as a new visit. */
+export const RETURN_AFTER_MS = 30 * 60 * 1000;
+
+let loadVisitSent = false;
+/** When the tab was hidden (Date.now()), or null while it is visible or once its return is noted. */
+let hiddenAt: number | null = null;
+
+/**
+ * Sends `visit` once per page load, and again whenever the tab shows after RETURN_AFTER_MS or
+ * more hidden (also on a return from the back/forward cache). Call it from an effect; it returns
+ * the cleanup. The hidden time is measured with Date.now(): performance.now() stands still while
+ * some phones sleep. Not tied to an article: a visit is not a view.
+ */
+export function watchVisits() {
+  if (!loadVisitSent) {
+    loadVisitSent = true;
+    let nav: string | undefined;
+    try {
+      nav = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
+    } catch {}
+    track("visit", { props: nav ? { via: "load", nav } : { via: "load" } });
+  }
+  function onHide() {
+    hiddenAt ??= Date.now();
+  }
+  function onShow() {
+    if (document.visibilityState !== "visible" || hiddenAt === null) return;
+    // pageshow and visibilitychange may both arrive for one return: the first takes it.
+    const away = Date.now() - hiddenAt;
+    hiddenAt = null;
+    if (away >= RETURN_AFTER_MS) track("visit", { props: { via: "return", away_ms: away } });
+  }
+  function onVisibility() {
+    if (document.visibilityState === "visible") onShow();
+    else onHide();
+  }
+  document.addEventListener("visibilitychange", onVisibility);
+  addEventListener("pagehide", onHide);
+  addEventListener("pageshow", onShow);
+  return () => {
+    document.removeEventListener("visibilitychange", onVisibility);
+    removeEventListener("pagehide", onHide);
+    removeEventListener("pageshow", onShow);
+  };
+}

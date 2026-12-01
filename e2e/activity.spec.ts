@@ -39,6 +39,23 @@ async function expectOpens(sent: Sent[], n: number) {
   await new Promise((r) => setTimeout(r, 500));
   expect(opens(sent)).toHaveLength(n);
 }
+const visits = (sent: Sent[]) => sent.filter((e) => e.type === "visit");
+/** Waits a little and checks that no other `visit` was sent meanwhile. */
+async function expectVisits(sent: Sent[], n: number) {
+  await new Promise((r) => setTimeout(r, 500));
+  expect(visits(sent)).toHaveLength(n);
+}
+/** The next `visit` the page sends. */
+const nextVisit = (page: Page) =>
+  page.waitForRequest((r) => isActivity(r) && parse(r).type === "visit").then(parse);
+/** Hides or shows the tab as the browser would (as in e2e/reading.spec.ts). */
+const setVisibility = (page: Page, state: "visible" | "hidden") =>
+  page.evaluate((state) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => state === "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, state);
+const MINUTE = 60_000;
 
 test.describe("PC 幅", () => {
   test("ボードの行から開くと source=board・device=pc・layout=split の open が 1 回送られ、一覧の切り替えや refresh では増えない", async ({ page }) => {
@@ -137,8 +154,8 @@ test.describe("PC 幅", () => {
   test("記事の横でフォルダのチップや「もっと見る」を押しても open は増えない", async ({ page }) => {
     // The list beside an open article: from `lg` up the article is a sheet over it (panes.spec.ts).
     await page.setViewportSize(BESIDE);
-    await page.goto("/?a=1");
     const sent = recordActivity(page);
+    await page.goto("/?a=1");
     await card(page, "対話のある記事").getByRole("link").click();
     await expect(heading(page)).toHaveText("対話のある記事");
     await expect.poll(() => opens(sent)).toHaveLength(1);
@@ -153,6 +170,114 @@ test.describe("PC 幅", () => {
     await expect(list(page).getByRole("listitem")).toHaveCount(35);
     await expect(heading(page)).toHaveText("対話のある記事");
     await expectOpens(sent, 1);
+    // The page was loaded once.
+    await expectVisits(sent, 1);
+  });
+
+  test("ボードを読み込むと screen=board・via=load の visit が 1 回だけ送られ、記事を開いて戻る・時系列に切り替えても増えない", async ({ page }) => {
+    const folder = "E2E 記録 ボード";
+    const sent = recordActivity(page);
+    const visit = nextVisit(page);
+    const stored = page.waitForResponse((r) => isActivity(r.request()) && parse(r.request()).type === "visit");
+    await page.goto("/");
+    const loaded = await visit;
+    expect(loaded).toMatchObject({ type: "visit", screen: "board", props: { via: "load", nav: "navigate" } });
+    expect(loaded.articleId ?? null).toBeNull();
+    expect(loaded.viewId ?? null).toBeNull();
+    expect((await stored).status()).toBe(204);
+    await expectVisits(sent, 1);
+
+    // The Board, an article from it and back, the timeline and the Board again.
+    await page
+      .getByRole("navigation", { name: "フォルダ" })
+      .getByRole("link", { name: new RegExp(`^${folder}\\s*\\d+$`) })
+      .click();
+    await expect(page).toHaveURL(/\/\?f=\d+$/);
+    // Article 3: 1 and 2 are opened by the first test, and opening one takes it off the Board.
+    await column(page, `${folder}のサイト`).getByRole("link", { name: new RegExp(`${folder} 3`) }).click();
+    await expect(heading(page)).toHaveText(`${folder} 3`);
+    await page.goBack();
+    await expect(heading(page)).toHaveCount(0);
+    const views = page.getByRole("navigation", { name: "表示" });
+    await views.getByRole("link", { name: "時系列" }).click();
+    await expect(page).toHaveURL(/\/\?f=\d+&v=t$/);
+    await expect(list(page)).toBeVisible();
+    await views.getByRole("link", { name: "サイト別" }).click();
+    await expect(page).not.toHaveURL(/v=t/);
+    await expect(column(page, `${folder}のサイト`)).toBeVisible();
+    await expectOpens(sent, 1);
+    await expectVisits(sent, 1);
+  });
+
+  test("記事の URL を直接読み込むと visit (screen=article・記事なし) と open (direct) が 1 回ずつ、再読み込みで nav=reload の visit がもう 1 回", async ({
+    page,
+  }) => {
+    const folder = "E2E 記録 ボード";
+    await page.goto("/read");
+    await page.getByRole("link", { name: new RegExp(`${folder} 4`) }).click();
+    await expect(heading(page)).toHaveText(`${folder} 4`);
+    const id = openId(page);
+
+    const sent = recordActivity(page);
+    let visit = nextVisit(page);
+    await page.goto(`/articles/${id}`);
+    await expect(heading(page)).toHaveText(`${folder} 4`);
+    const loaded = await visit;
+    expect(loaded).toMatchObject({ screen: "article", props: { via: "load", nav: "navigate" } });
+    expect(loaded.articleId ?? null).toBeNull();
+    expect(loaded.viewId ?? null).toBeNull();
+    await expect.poll(() => opens(sent)).toHaveLength(1);
+    expect(opens(sent)[0]).toMatchObject({ source: "direct", articleId: id });
+    await expectVisits(sent, 1);
+    await expectOpens(sent, 1);
+
+    visit = nextVisit(page);
+    await page.reload();
+    expect(await visit).toMatchObject({ screen: "article", props: { via: "load", nav: "reload" } });
+    await expectVisits(sent, 2);
+  });
+
+  test("タブが 30 分以上隠れてから見えると via=return の visit が 1 回送られ、29 分やすぐの戻りでは送られない", async ({ page }) => {
+    await page.clock.install();
+    const sent = recordActivity(page);
+    const loaded = nextVisit(page);
+    await page.goto("/");
+    expect(await loaded).toMatchObject({ props: { via: "load" } });
+
+    // 29 minutes away: not a visit.
+    await setVisibility(page, "hidden");
+    await page.clock.fastForward(29 * MINUTE);
+    await setVisibility(page, "visible");
+    await expectVisits(sent, 1);
+
+    // 31 minutes away: one.
+    await setVisibility(page, "hidden");
+    await page.clock.fastForward(31 * MINUTE);
+    const back = nextVisit(page);
+    await setVisibility(page, "visible");
+    const returned = await back;
+    expect(returned).toMatchObject({ type: "visit", screen: "board", props: { via: "return" } });
+    expect((returned.props as Sent).away_ms).toBeGreaterThanOrEqual(31 * MINUTE);
+    expect(returned.articleId ?? null).toBeNull();
+    await expectVisits(sent, 2);
+
+    // Hidden and shown again right away: no more.
+    await setVisibility(page, "hidden");
+    await setVisibility(page, "visible");
+    await expectVisits(sent, 2);
+
+    // Back from the back/forward cache: pageshow and visibilitychange both arrive, one visit.
+    await setVisibility(page, "hidden");
+    await page.evaluate(() => dispatchEvent(new Event("pagehide")));
+    await page.clock.fastForward(31 * MINUTE);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+      dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expectVisits(sent, 3);
+    expect(visits(sent)[2]).toMatchObject({ props: { via: "return" } });
   });
 
   test("URL を直接開く・再読み込みは source=direct、読了一覧からは source=read", async ({ page }) => {
@@ -203,9 +328,11 @@ test.describe("PC 幅", () => {
     ["E2E 記録 500", "500"],
   ] as const) {
     test(`記録に失敗しても (${block}) 記事が開き、読了・スキップでき、エラーもトーストも出ない`, async ({ page }) => {
+      // Only the events of opening, reading and skipping: loading the page sends `visit` first.
       let blocked = 0;
       await page.route("**/api/activity", (route) => {
-        blocked++;
+        const type = JSON.parse(route.request().postData() ?? "{}").type;
+        if (type === "open" || type === "read" || type === "skip") blocked++;
         return block === "abort" ? route.abort() : route.fulfill({ status: 500, body: "" });
       });
       await openFeed(page, folder);
@@ -283,6 +410,9 @@ test.describe("/api/activity", () => {
     expect((await post(page, { ...valid, articleId: 999_999 })).status()).toBe(204);
     expect((await post(page, { ...valid, source: "picks" })).status()).toBe(204);
     expect((await post(page, { ...valid, scrollPct: 100, dwellMs: 0, props: { via: "key" } })).status()).toBe(204);
+    const visit = { ...valid, type: "visit", screen: "board", articleId: null, source: null, viewId: null };
+    expect((await post(page, { ...visit, props: { via: "load", nav: "reload" } })).status()).toBe(204);
+    expect((await post(page, { ...visit, props: { via: "return", away_ms: 1_860_000 } })).status()).toBe(204);
 
     for (const bad of [
       { ...valid, type: "unknown" },
