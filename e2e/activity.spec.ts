@@ -65,7 +65,7 @@ test.describe("PC 幅", () => {
     await openTab(page, folder);
     const sent = recordActivity(page);
     const open = nextOpen(page);
-    const stored = page.waitForResponse((r) => isActivity(r.request()));
+    const stored = page.waitForResponse((r) => isActivity(r.request()) && parse(r.request()).type === "open");
     await column(page, `${folder}のサイト`).getByRole("link", { name: new RegExp(`${folder} 1`) }).click();
     await expect(heading(page)).toHaveText(`${folder} 1`);
     const id = openId(page);
