@@ -8,9 +8,11 @@
 #
 # Start an E2E run with `E2E_PORT=<port> bash .claude/scripts/e2e-run.sh` (it goes through this
 # script). A run started here directly cannot be stopped by e2e-stop.sh, so an E2E start given here
-# (`npm [options] run|run-script [options] test:e2e`, `npm [options] exec|x playwright test`,
-# `npx [options] playwright test`, `playwright test`; see is_e2e_start) stops with exit 64 and the
-# e2e-run.sh line, unless E2E_RUN_LOG is set (e2e-run.sh sets it) (#247, #254, #259, #263, #265).
+# (`npm [options] run|run-script [options] test:e2e`, `npm [options] exec|x playwright test`, the
+# same with npm's -- before the script or command (`npm run -- test:e2e`, `npm -- run test:e2e`,
+# `npm -- exec playwright test`), `npx [options] playwright test`, `playwright test`; see
+# is_e2e_start) stops with exit 64 and the e2e-run.sh line, unless E2E_RUN_LOG is set (e2e-run.sh
+# sets it) (#247, #254, #259, #263, #265, #267).
 # .github/scripts/test-with-disk.sh tests these checks with stub commands; CI runs it.
 #
 # An environment assignment goes before `bash`. Written after this script (`with-disk.sh
@@ -91,34 +93,56 @@ find_playwright_test() {
   return 1
 }
 
-# Returns 0 when a word of "$@" before any -- is test:e2e, setting e2e_args to the words after it
-# (a first -- dropped). "$@" are the words after npm's run|run-script.
+# Returns 0 when "$@", the words after npm's run|run-script, name the script test:e2e, setting
+# e2e_args to the words after it (a first -- dropped): a word before the first -- is test:e2e, or
+# the word right after that -- is (npm reads every word after -- as no option, the first being the
+# script, #267), unless a word before the -- surely is the script: one not starting with - whose
+# previous word does not start with - or has an = (`npm run build -- test:e2e` runs build). A word
+# after an option such as -w may be its value (`npm run -w x -- test:e2e`), so it does not count.
 find_run_test_e2e() {
-  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
-    if [ "$1" = test:e2e ]; then
+  local prev=run named=""
+  while [ "$#" -gt 0 ] && [ "$1" != test:e2e ]; do
+    if [ "$1" = -- ]; then
+      [ -z "$named" ] && [ "${2:-}" = test:e2e ] || return 1
       shift
-      [ "${1:-}" = -- ] && shift
-      if [ "$#" -gt 0 ]; then e2e_args=("$@"); fi
-      return 0
+      break
     fi
+    if [[ "$1" != -* ]] && [[ "$prev" != -* || "$prev" == *=* ]]; then named=1; fi
+    prev=$1
     shift
   done
-  return 1
+  [ "$#" -gt 0 ] || return 1
+  shift
+  [ "${1:-}" = -- ] && shift
+  if [ "$#" -gt 0 ]; then e2e_args=("$@"); fi
+  return 0
 }
 
 # Sets e2e_args to the words after the start and returns 0 when "$@" starts an E2E run:
 # `npm [options] run|run-script [options] test:e2e [--] [args]`, `npm [options] exec|x [options] [--]
 # playwright [options] test [args]`, `npx [options] [--] playwright [options] test [args]`, or
 # `playwright [options] test [args]`. An option's value is read past without a list of options:
-# npm's words before -- are searched for run|run-script followed, before any --, by test:e2e
-# (`npm run -w x test:e2e`), or exec|x followed by the playwright form (`npm -w x run test:e2e`: the
-# value x is tried as exec and passed over). A test:e2e after -- is the script's argument and runs.
+# npm's words before -- are searched for run|run-script followed by test:e2e (find_run_test_e2e:
+# `npm run -w x test:e2e`, `npm run -- test:e2e`), or exec|x followed by the playwright form
+# (`npm -w x run test:e2e`: the value x is tried as exec and passed over). At npm's first --, the
+# next word is the command (`npm -- run test:e2e`, `npm -- exec playwright test`), and after
+# run|run-script only the word right after it is the script: `npm -- run build -- test:e2e` runs.
+# A test:e2e after -- that follows a script's name (`npm run build -- test:e2e`) is that script's
+# argument and runs (#267).
 is_e2e_start() {
   e2e_args=()
   case "${1:-}" in
     npm)
       shift
-      while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+      while [ "$#" -gt 0 ]; do
+        if [ "$1" = -- ]; then
+          case "${2:-}" in
+            run | run-script) find_run_test_e2e -- "${@:3}" ;;
+            exec | x) find_playwright_test "${@:3}" ;;
+            *) return 1 ;;
+          esac
+          return
+        fi
         case "$1" in
           run | run-script)
             if find_run_test_e2e "${@:2}"; then return 0; fi

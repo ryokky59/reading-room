@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests .claude/scripts/with-disk.sh: which command lines it stops as a direct E2E start (exit 64 and
-# the e2e-run.sh line, #259, #263), which it runs, the #250 line for an assignment written after it,
-# and the disk check. CI runs it in the check job. Run from the repository root:
+# the e2e-run.sh line, #259, #263, #267), which it runs, the #250 line for an assignment written
+# after it, and the disk check. CI runs it in the check job. Run from the repository root:
 # `bash .github/scripts/test-with-disk.sh`.
 #
 # Nothing real runs: npm, npx and playwright on PATH are stubs that print "STUB RAN: <name> <args>"
@@ -224,6 +224,21 @@ for locale in C C.UTF-8; do
   stops "npm run --workspace=x" "$line" -- npm run --workspace=x test:e2e
   stops "npm run --silent test:e2e -- spec" "$line e2e/board.spec.ts" -- npm run --silent test:e2e -- e2e/board.spec.ts
 
+  # #267: npm's -- before the script or the command.
+  stops "npm run -- test:e2e" "$line" -- npm run -- test:e2e
+  stops "npm run-script -- test:e2e" "$line" -- npm run-script -- test:e2e
+  stops "npm run -s -- test:e2e" "$line" -- npm run -s -- test:e2e
+  stops "npm run -w x -- test:e2e" "$line" -- npm run -w x -- test:e2e
+  stops "npm run -- test:e2e spec" "$line e2e/board.spec.ts" -- npm run -- test:e2e e2e/board.spec.ts
+  stops "npm run -- test:e2e -- spec" "$line e2e/board.spec.ts" -- npm run -- test:e2e -- e2e/board.spec.ts
+  stops "npm -- run test:e2e" "$line" -- npm -- run test:e2e
+  stops "npm -s -- run test:e2e" "$line" -- npm -s -- run test:e2e
+  stops "npm -- run-script test:e2e" "$line" -- npm -- run-script test:e2e
+  stops "npm -- exec playwright test" "$line" -- npm -- exec playwright test
+  stops "npm -- x playwright test" "$line" -- npm -- x playwright test
+  stops "E2E_PORT before bash, npm run --" "E2E_PORT=3407 bash .claude/scripts/e2e-run.sh" \
+    E2E_PORT=3407 -- npm run -- test:e2e
+
   # Forms that stopped before #263 too.
   stops "npx --package=" "$line" -- npx --package=@playwright/test playwright test
   stops "npx --" "$line" -- npx -- playwright test
@@ -261,6 +276,13 @@ for locale in C C.UTF-8; do
   runs "npm run --silent build" "npm run --silent build" -- npm run --silent build
   runs "npm run-script -s lint" "npm run-script -s lint" -- npm run-script -s lint
   runs "npm run build -- test:e2e" "npm run build -- test:e2e" -- npm run build -- test:e2e
+  # #267: test:e2e after a script's name, or after a second --, is not the script.
+  runs "npm run -- build -- test:e2e" "npm run -- build -- test:e2e" -- npm run -- build -- test:e2e
+  runs "npm run -- build test:e2e" "npm run -- build test:e2e" -- npm run -- build test:e2e
+  runs "npm -- run build -- test:e2e" "npm -- run build -- test:e2e" -- npm -- run build -- test:e2e
+  runs "npm run -- -- test:e2e" "npm run -- -- test:e2e" -- npm run -- -- test:e2e
+  runs "npm -- run -- test:e2e" "npm -- run -- test:e2e" -- npm -- run -- test:e2e
+  runs "npm -- exec playwright install" "npm -- exec playwright install" -- npm -- exec playwright install
   label="echo playwright test"
   run -- echo playwright test
   [ "$code" -eq 0 ] || fail "exit $code, expected 0"
