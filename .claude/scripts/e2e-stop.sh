@@ -13,7 +13,9 @@
 # Written for macOS bash 3.2.
 set -uo pipefail
 
-root="$(cd "$(dirname "$0")/../.." && pwd)"
+# The physical path (-P), as lsof gives the run's cwd: through a symbolic link to the worktree,
+# `pwd` would give the link's path and never match (#254).
+root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 cd "$root" || exit 64
 pidfile=".data/e2e-run.pid"
 
