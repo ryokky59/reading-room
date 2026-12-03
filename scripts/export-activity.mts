@@ -141,7 +141,7 @@ const [eventRows, openRows, articleRows, feedRows, folderRows, lastRows, recentR
     params: [envParam],
   },
   {
-    text: `SELECT e.created_at, e.type FROM events e
+    text: `SELECT e.created_at, e.type, e.props FROM events e
       WHERE e.created_at >= $1 AND ${envFilter(2)}`,
     params: [healthFrom.toISOString(), envParam],
   },
@@ -552,16 +552,25 @@ else {
   const ago = Math.round((Date.now() - last) / 3_600_000);
   console.log(`最後のイベント: ${new Date(last).toISOString()}(${ago} 時間前)、全期間 ${lastRows[0].n} 行`);
 }
-const daily = new Map<string, { all: number; open: number }>();
-for (let i = HEALTH_DAYS - 1; i >= 0; i--) daily.set(jstDate(Date.now() - i * DAY), { all: 0, open: 0 });
+// A row a browser driven by a program sent (props.automated, see README.md) is counted apart:
+// a check after each deploy would otherwise look like the owner opening the app.
+const daily = new Map<string, { all: number; open: number; automated: number }>();
+for (let i = HEALTH_DAYS - 1; i >= 0; i--) daily.set(jstDate(Date.now() - i * DAY), { all: 0, open: 0, automated: 0 });
 for (const r of recentRows) {
   const d = daily.get(jstDate(time(r.created_at)!));
   if (!d) continue;
+  if (props(r.props).automated === true) {
+    d.automated++;
+    continue;
+  }
   d.all++;
   if (r.type === "open") d.open++;
 }
 console.log(`直近 ${HEALTH_DAYS} 日の件数(日本時間、0 の日は記録が止まっていないか確かめる):`);
-for (const [day, d] of daily) console.log(`  ${day}  ${String(d.all).padStart(5)} 行(open ${d.open})`);
+for (const [day, d] of daily) {
+  const automated = d.automated ? `、自動 ${d.automated}` : "";
+  console.log(`  ${day}  ${String(d.all).padStart(5)} 行(open ${d.open}${automated})`);
+}
 const opened = views.filter((v) => v.openedAt !== null);
 if (opened.length) {
   const missing = opened.filter((v) => v.leaveRows === 0).length;

@@ -92,6 +92,8 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron
 - `via: "load"`: ページを読み込んだ時に 1 回(ハイドレーションの後)。`nav` に読み込み方(`navigate` / `reload` / `back_forward`、取れなければ無い)。再読み込みを除くなら `nav = 'reload'` の行を外す。記事の URL を直接開いた時は、この `visit` と `open`(`source=direct`)の両方が残る。アプリの中で画面を移っても(一覧・記事・時系列の切り替え、ブラウザの戻る・進む)増えない。
 - `via: "return"`: タブが 30 分以上隠れてから、また見えた時(ブラウザの戻るキャッシュから戻った時も同じ)。`away_ms` に隠れていた時間(ミリ秒、`Date.now()` の差)。30 分未満で戻った時は残らないので、もっと長い区切りで数えたい時は `away_ms` で絞る(短くはできない)。30 分は `src/lib/track.ts` の `RETURN_AFTER_MS`。
 
+自動操作のブラウザ(本番デプロイ直後の Vercel の自動の読み込み、E2E の Playwright など。`navigator.webdriver` が true か、UA に `HeadlessChrome` を含む)からの `visit` には、`load` にも `return` にも `props.automated: true` が付く。人が開いた `visit` には `automated` のキー自体が無い。アプリを開いた回数を数える時は `props->>'automated' IS NULL` で除く(行は消さずに残しているので、判定が誤っていても数え直せる)。この印が付くのは #269 の本番デプロイから。それより前(12/2〜12/4)の自動の `visit` は印が無く、「`device` が `pc`・`vw` 1280・`vh` 800・`standalone` false・`props->>'nav' = 'navigate'`・本番デプロイの成功から 5 秒以内」で見分ける(デプロイの時刻は Vercel のデプロイ一覧から)。
+
 iPhone がホーム画面アプリを裏で終了させていた場合は、戻っても `return` ではなく `load` になる。ハイドレーションの前に閉じた訪問は残らない(`open` も同じ)。
 
 操作のイベントは保存が成功した後に 1 回送る(失敗した時は送らない)。`article_id` は操作した記事。
@@ -130,7 +132,7 @@ DATABASE_URL="$(npx neonctl connection-string main --project-id round-feather-65
 
 例: `npx tsx scripts/export-activity.mts --from 2026-11-01 --env production,preview`
 
-表示されるもの: 最後のイベントの時刻、直近 14 日の日別の行数(日本時間。`visit` も数えるので、アプリを開いて記事を開かなかった日も 0 にはならない。0 の日が続いたら記録が止まっているか、アプリを開いていない)、期間内の `open` のうち `leave` が届かなかった閲覧の割合。期間にイベントが無ければ「記録がありません」と出る(ファイルは書き、`views` と `actions` は空になる)。同じ PGlite のディレクトリを、動いているサーバー(`npm run dev`、E2E)と同時に開かないこと。
+表示されるもの: 最後のイベントの時刻、直近 14 日の日別の行数(日本時間。`props.automated` が true の行(自動操作のブラウザの `visit`)は除いて数え、除いた行がある日は `(open N、自動 K)` のように別に出す。`visit` も数えるので、アプリを開いて記事を開かなかった日も 0 にはならない。0 の日が続いたら記録が止まっているか、アプリを開いていない)、期間内の `open` のうち `leave` が届かなかった閲覧の割合。期間にイベントが無ければ「記録がありません」と出る(ファイルは書き、`views` と `actions` は空になる)。同じ PGlite のディレクトリを、動いているサーバー(`npm run dev`、E2E)と同時に開かないこと。
 
 書き出したファイルには記事のタイトルとサイト名が入る。`.data/` の外に出さない(`.data/` は gitignore 済み)。どのファイルも `{ "meta": { 期間, env }, "rows": [...] }` の形。
 

@@ -181,7 +181,9 @@ test.describe("PC 幅", () => {
     const stored = page.waitForResponse((r) => isActivity(r.request()) && parse(r.request()).type === "visit");
     await page.goto("/");
     const loaded = await visit;
-    expect(loaded).toMatchObject({ type: "visit", screen: "board", props: { via: "load", nav: "navigate" } });
+    expect(loaded).toMatchObject({ type: "visit", screen: "board" });
+    // Playwright's Chromium has navigator.webdriver true, so its visits are marked as automated.
+    expect(loaded.props).toEqual({ via: "load", nav: "navigate", automated: true });
     expect(loaded.articleId ?? null).toBeNull();
     expect(loaded.viewId ?? null).toBeNull();
     expect((await stored).status()).toBe(204);
@@ -256,7 +258,7 @@ test.describe("PC 幅", () => {
     const back = nextVisit(page);
     await setVisibility(page, "visible");
     const returned = await back;
-    expect(returned).toMatchObject({ type: "visit", screen: "board", props: { via: "return" } });
+    expect(returned).toMatchObject({ type: "visit", screen: "board", props: { via: "return", automated: true } });
     expect((returned.props as Sent).away_ms).toBeGreaterThanOrEqual(31 * MINUTE);
     expect(returned.articleId ?? null).toBeNull();
     await expectVisits(sent, 2);
@@ -386,6 +388,35 @@ test("スマホでフィード一覧から開くと source=list・device=phone�
   expect(opens(sent)[1].viewId).not.toBe(opens(sent)[0].viewId);
 });
 
+// The browser of a person: navigator.webdriver false (Playwright's Chromium says true).
+const asPerson = (page: Page) =>
+  page.addInitScript(() => Object.defineProperty(Navigator.prototype, "webdriver", { configurable: true, get: () => false }));
+const CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+test.describe("人のブラウザ (webdriver false・普通の Chrome の UA)", () => {
+  test.use({ userAgent: CHROME });
+
+  test("ボードを読み込んだ visit の props に automated が無い", async ({ page }) => {
+    await asPerson(page);
+    const visit = nextVisit(page);
+    await page.goto("/");
+    expect(await page.evaluate(() => [navigator.webdriver, navigator.userAgent])).toEqual([false, CHROME]);
+    expect((await visit).props).toEqual({ via: "load", nav: "navigate" });
+  });
+});
+
+test.describe("UA だけ HeadlessChrome のブラウザ (webdriver false)", () => {
+  test.use({ userAgent: CHROME.replace("Chrome/", "HeadlessChrome/") });
+
+  test("ボードを読み込んだ visit に automated: true が付く", async ({ page }) => {
+    await asPerson(page);
+    const visit = nextVisit(page);
+    await page.goto("/");
+    expect(await page.evaluate(() => navigator.webdriver)).toBe(false);
+    expect((await visit).props).toEqual({ via: "load", nav: "navigate", automated: true });
+  });
+});
+
 test.describe("/api/activity", () => {
   const valid = {
     type: "open",
@@ -413,6 +444,7 @@ test.describe("/api/activity", () => {
     const visit = { ...valid, type: "visit", screen: "board", articleId: null, source: null, viewId: null };
     expect((await post(page, { ...visit, props: { via: "load", nav: "reload" } })).status()).toBe(204);
     expect((await post(page, { ...visit, props: { via: "return", away_ms: 1_860_000 } })).status()).toBe(204);
+    expect((await post(page, { ...visit, props: { via: "load", nav: "navigate", automated: true } })).status()).toBe(204);
 
     for (const bad of [
       { ...valid, type: "unknown" },
