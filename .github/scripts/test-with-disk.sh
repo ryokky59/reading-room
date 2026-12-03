@@ -175,6 +175,27 @@ for locale in C C.UTF-8; do
   [ "$(line_after "with-disk: 'MIN_FREE_GB=5' is an environment assignment, not a command. Put it before bash: " || true)" = \
     "MIN_FREE_GB=5 bash .claude/scripts/with-disk.sh npm ci" ] || fail "wrong #250 line"
 
+  # #265: an assignment's value is quoted, not the whole word, so the line still sets it.
+  stops "assignment with a space" "E2E_BASE='a b' E2E_PORT=<port> bash .claude/scripts/e2e-run.sh" \
+    -- E2E_BASE="a b" npx playwright test
+  label="assignment with a space sets it"
+  if guide=$(line_after "with-disk: start E2E with: "); then
+    # The assignments before bash, with <port> filled in as when pasting it.
+    prefix=${guide%%bash .claude/scripts/e2e-run.sh*}
+    got=$("$BASH" -c "${prefix//<port>/3401} printenv E2E_BASE" 2>&1) ||
+      fail "the assignments before bash failed: $got"
+    [ "$got" = "a b" ] || fail "E2E_BASE read back as [$got], expected [a b]"
+  fi
+  stops "E2E_PORT with a space before bash" "E2E_PORT='3 4' bash .claude/scripts/e2e-run.sh" \
+    "E2E_PORT=3 4" -- npx playwright test
+  label="#250 line, Japanese value"
+  run -- MIN_FREE_GB=5 FOO=一覧 echo x
+  [ "$code" -eq 64 ] || fail "exit $code, expected 64"
+  case "$out" in *"STUB RAN"* | *"Running:"*) fail "the command ran" ;; esac
+  guide=$(line_after "with-disk: 'MIN_FREE_GB=5 FOO=一覧' are environment assignments, not a command. Put them before bash: " || true)
+  [ "$guide" = "MIN_FREE_GB=5 FOO='一覧' bash .claude/scripts/with-disk.sh echo x" ] || fail "wrong #250 line [$guide]"
+  case "$guide" in *"\$'"* | *'\2'* | *'\3'*) fail "the line has \$' or a byte escape" ;; esac
+
   # Forms missed before #263: an option's value before the command.
   line="E2E_PORT=<port> bash .claude/scripts/e2e-run.sh"
   stops "npx -p" "$line" -- npx -p @playwright/test playwright test
@@ -194,6 +215,14 @@ for locale in C C.UTF-8; do
   stops "npx --no-install --last-failed" "$line --last-failed" -- npx --no-install playwright test --last-failed
   stops "MIN_FREE_GB=999 before bash" "$line" MIN_FREE_GB=999 -- npx playwright test
   stops "E2E_PORT after with-disk.sh" "E2E_PORT=3403 bash .claude/scripts/e2e-run.sh" -- E2E_PORT=3403 npm run test:e2e
+
+  # #265: npm options between run|run-script and test:e2e.
+  stops "npm run --silent" "$line" -- npm run --silent test:e2e
+  stops "npm run -s" "$line" -- npm run -s test:e2e
+  stops "npm run-script --silent" "$line" -- npm run-script --silent test:e2e
+  stops "npm run -w x" "$line" -- npm run -w x test:e2e
+  stops "npm run --workspace=x" "$line" -- npm run --workspace=x test:e2e
+  stops "npm run --silent test:e2e -- spec" "$line e2e/board.spec.ts" -- npm run --silent test:e2e -- e2e/board.spec.ts
 
   # Forms that stopped before #263 too.
   stops "npx --package=" "$line" -- npx --package=@playwright/test playwright test
@@ -229,6 +258,9 @@ for locale in C C.UTF-8; do
   runs "npx -p show-report" "npx -p @playwright/test playwright show-report" -- npx -p @playwright/test playwright show-report
   runs "npm --prefix . run build" "npm --prefix . run build" -- npm --prefix . run build
   runs "npm exec playwright install" "npm exec playwright install" -- npm exec playwright install
+  runs "npm run --silent build" "npm run --silent build" -- npm run --silent build
+  runs "npm run-script -s lint" "npm run-script -s lint" -- npm run-script -s lint
+  runs "npm run build -- test:e2e" "npm run build -- test:e2e" -- npm run build -- test:e2e
   label="echo playwright test"
   run -- echo playwright test
   [ "$code" -eq 0 ] || fail "exit $code, expected 0"
