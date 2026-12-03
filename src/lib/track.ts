@@ -152,6 +152,23 @@ export function noteScreen(screen: Screen | null, articleId: number | null, list
 /** How long the tab must have been hidden for its showing again to count as a new visit. */
 export const RETURN_AFTER_MS = 30 * 60 * 1000;
 
+/**
+ * Whether the browser is driven by a program (a headless check after a deploy, Playwright) rather
+ * than a person. Never throws: on an error it says false, so the visit is sent unmarked.
+ */
+function isAutomated() {
+  try {
+    return navigator.webdriver === true || navigator.userAgent.includes("HeadlessChrome");
+  } catch {
+    return false;
+  }
+}
+
+/** `props` with `automated: true` added when isAutomated(); a person's visit keeps the old shape. */
+function markAutomated(props: Record<string, unknown>) {
+  return isAutomated() ? { ...props, automated: true } : props;
+}
+
 let loadVisitSent = false;
 /** When the tab was hidden (Date.now()), or null while it is visible or once its return is noted. */
 let hiddenAt: number | null = null;
@@ -169,7 +186,7 @@ export function watchVisits() {
     try {
       nav = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
     } catch {}
-    track("visit", { props: nav ? { via: "load", nav } : { via: "load" } });
+    track("visit", { props: markAutomated(nav ? { via: "load", nav } : { via: "load" }) });
   }
   function onHide() {
     hiddenAt ??= Date.now();
@@ -179,7 +196,7 @@ export function watchVisits() {
     // pageshow and visibilitychange may both arrive for one return: the first takes it.
     const away = Date.now() - hiddenAt;
     hiddenAt = null;
-    if (away >= RETURN_AFTER_MS) track("visit", { props: { via: "return", away_ms: away } });
+    if (away >= RETURN_AFTER_MS) track("visit", { props: markAutomated({ via: "return", away_ms: away }) });
   }
   function onVisibility() {
     if (document.visibilityState === "visible") onShow();
