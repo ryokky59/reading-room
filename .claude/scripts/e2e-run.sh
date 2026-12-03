@@ -10,11 +10,14 @@
 # The arguments go to `npx playwright test`, which runs through `with-disk.sh` (it does not start
 # with under 2 GB free, and then this exits 2). The process group's id is written to
 # .data/e2e-run.pid while the run lasts, and the output goes both here and to
-# .data/e2e-run-<date>-<time>.log. Exits with Playwright's exit code.
+# .data/e2e-run-<date>-<time>.log; only the 10 newest logs are kept. Exits with Playwright's exit
+# code.
 # Written for macOS bash 3.2.
 set -uo pipefail
 
-root="$(cd "$(dirname "$0")/../.." && pwd)"
+# The physical path (-P): e2e-stop.sh compares it with the run's cwd from lsof, which is physical,
+# so a worktree opened through a symbolic link still matches (#254).
+root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 cd "$root" || exit 64
 
 pidfile=".data/e2e-run.pid"
@@ -34,6 +37,18 @@ if [ -f "$pidfile" ]; then
     exit 64
   fi
 fi
+
+# Keep the 9 newest logs, so 10 are left with this run's (#254). The names hold the date and time,
+# so the glob's sorted order is oldest first.
+logs=()
+for f in .data/e2e-run-*.log; do
+  [ -f "$f" ] && logs+=("$f")
+done
+i=0
+while [ $((i + 9)) -lt "${#logs[@]}" ]; do
+  rm -f -- "${logs[$i]}"
+  i=$((i + 1))
+done
 
 log=".data/e2e-run-$(date +%Y%m%d-%H%M%S).log"
 echo "e2e-run: E2E_PORT=$port (stub $((port + 1)), AI stub $((port + 1000)))"
