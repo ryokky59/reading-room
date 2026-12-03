@@ -52,7 +52,7 @@ npm run test:e2e   # needs a fresh build; Playwright Chromium (`npx playwright i
 ```
 
 - Every user-visible change adds or updates an E2E test. **Read `e2e/README.md` before writing or changing a test, running the suite, or reading a CI failure.** It has the rules for seed rows, waits, stable tests, ports, stopping a run, reading results, and CI's groups and time limits.
-- Before `npm ci`, a build or an E2E run, look at the free disk and make the look stop the command (`[ "$(df -g / | awk 'NR==2{print $4}')" -ge 2 ] && …`). Under 2 GB, do not start: write on the Issue or PR what is done and what is left, and report. Look right before each run: other worktrees fill the disk within the hour (#162). With too little disk, see `e2e/README.md` 「Running locally」.
+- Start every `npm ci`, build and E2E run through `bash .claude/scripts/with-disk.sh <command>`: it runs the command only with 2 GB free or more (`MIN_FREE_GB`) and otherwise exits 2. When it refuses, do not start: write on the Issue or PR what is done and what is left, and report. Look right before each run: other worktrees fill the disk within the hour (#162). With too little disk, see `e2e/README.md` 「Running locally」.
 - Worktrees share `origin/main`, and another one's `git fetch` moves it. See your own change with `git diff origin/main...HEAD` (three dots) or `gh pr diff` (#164).
 - `next build` stops every other build in an agent's shell with a known-vulnerability notice (`SecurityFatalError`, exit code 1). Run it again within 5 minutes and it builds; say in the report that it appeared. Do not run the upgrade it suggests (`next upgrade --agent=security`) in another Issue's PR: that is Issue #111's work.
 - If new Tailwind classes have no effect, delete `.next` and build again.
