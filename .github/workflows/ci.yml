@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      # CLAUDE.md is read by every task; the limit is at the top of the script (#248).
+      - run: bash .github/scripts/check-claude-md-size.sh
       - uses: actions/setup-node@v7
         with:
           node-version: 22
