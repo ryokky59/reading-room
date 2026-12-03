@@ -51,7 +51,11 @@ while :; do
   else
     clear_reads=0
   fi
-  echo "wait-checks: $(date '+%H:%M:%S') PR #$pr: ${total} checks, ${pending} pending" >&2
+  if [ "$total" -eq 0 ]; then
+    echo "wait-checks: $(date '+%H:%M:%S') PR #$pr: no checks yet (counted as pending)" >&2
+  else
+    echo "wait-checks: $(date '+%H:%M:%S') PR #$pr: ${total} checks, ${pending} pending" >&2
+  fi
   [ "$clear_reads" -ge 2 ] && break
 
   if [ "$(date +%s)" -ge "$deadline" ]; then
