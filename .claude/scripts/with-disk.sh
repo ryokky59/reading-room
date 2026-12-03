@@ -36,7 +36,16 @@ if [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
   else
     what="'${assigns[*]}' are environment assignments, not a command. Put them"
   fi
-  echo "with-disk: $what before bash: ${assigns[*]} bash .claude/scripts/with-disk.sh ${*:-<command>}" >&2
+  # Each word is shell-quoted (%q leaves plain words as they are), so the line can be pasted back.
+  printf -v fixed '%q ' "${assigns[@]}"
+  fixed+="bash .claude/scripts/with-disk.sh"
+  if [ "$#" -eq 0 ]; then
+    fixed+=" <command>"
+  else
+    printf -v rest ' %q' "$@"
+    fixed+="$rest"
+  fi
+  echo "with-disk: $what before bash: $fixed" >&2
   exit 64
 fi
 
