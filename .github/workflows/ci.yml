@@ -19,6 +19,9 @@ jobs:
       - uses: actions/checkout@v7
       # CLAUDE.md is read by every task; the limit is at the top of the script (#248).
       - run: bash .github/scripts/check-claude-md-size.sh
+      # with-disk.sh's checks for a direct E2E start and an assignment after it, with stub npm, npx,
+      # playwright and df (#263). Needs no node.
+      - run: bash .github/scripts/test-with-disk.sh
       - uses: actions/setup-node@v7
         with:
           node-version: 22

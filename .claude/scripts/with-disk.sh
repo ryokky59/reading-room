@@ -7,9 +7,11 @@
 #   MIN_FREE_GB=5 bash .claude/scripts/with-disk.sh npm ci
 #
 # Start an E2E run with `E2E_PORT=<port> bash .claude/scripts/e2e-run.sh` (it goes through this
-# script). A run started here directly cannot be stopped by e2e-stop.sh, so `npm run test:e2e` or
-# `npx playwright test` given here stops with exit 64 and the e2e-run.sh line, unless E2E_RUN_LOG
-# is set (e2e-run.sh sets it) (#247, #254, #259).
+# script). A run started here directly cannot be stopped by e2e-stop.sh, so an E2E start given here
+# (`npm [options] run test:e2e`, `npm [options] exec|x playwright test`, `npx [options] playwright
+# test`, `playwright test`; see is_e2e_start) stops with exit 64 and the e2e-run.sh line, unless
+# E2E_RUN_LOG is set (e2e-run.sh sets it) (#247, #254, #259, #263).
+# .github/scripts/test-with-disk.sh tests these checks with stub commands; CI runs it.
 #
 # An environment assignment goes before `bash`. Written after this script (`with-disk.sh
 # MIN_FREE_GB=5 npm ...`) it would be taken as the command's name and fail with 127, so a first
@@ -30,35 +32,92 @@ if [ "$#" -eq 0 ]; then
   echo "usage: bash .claude/scripts/with-disk.sh <command> [args...]" >&2
   exit 64
 fi
-# Sets e2e_args to the words after the start and returns 0 when "$@" starts an E2E run:
-# `npm [options] run test:e2e [-- args]`, or `[npx [options]] playwright [options] test [args]`.
-is_e2e_start() {
-  e2e_args=()
-  if [ "${1:-}" = npm ]; then
-    shift
-    while [ "$#" -gt 0 ] && [[ "$1" == -* ]]; do shift; done
-    if [ "$#" -lt 2 ] || { [ "$1" != run ] && [ "$1" != run-script ]; } || [ "$2" != test:e2e ]; then
-      return 1
+# Sets quoted to words "$@" joined by spaces, each quoted so the line can be pasted back into a
+# shell: a word of safe ASCII characters only (letters, digits and _ . / : = @ % + , -) as it is,
+# any other (Japanese, spaces, quotes, $, an empty word) in single quotes, a ' inside as '\''.
+# Not printf %q: bash 3.2's cuts Japanese into bytes and escapes, which cannot be copied back (#263).
+# The letters are listed, not given as ranges, so no locale can widen them.
+safe_word='^[abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./:=@%+,-]+$'
+quote_words() {
+  local word one escaped="'\\''"
+  quoted=""
+  for word in "$@"; do
+    if [[ "$word" =~ $safe_word ]]; then
+      one=$word
+    else
+      one="'${word//\'/$escaped}'"
     fi
-    shift 2
-    [ "${1:-}" = -- ] && shift
-  else
-    if [ "${1:-}" = npx ]; then
-      shift
-      while [ "$#" -gt 0 ] && [[ "$1" == -* ]]; do shift; done
-    fi
-    case "${1:-}" in
-      playwright | */playwright) shift ;;
-      *) return 1 ;;
-    esac
-    while [ "$#" -gt 0 ] && [[ "$1" == -* ]]; do shift; done
-    [ "${1:-}" = test ] || return 1
-    shift
-  fi
-  if [ "$#" -gt 0 ]; then e2e_args=("$@"); fi
-  return 0
+    quoted="${quoted:+$quoted }$one"
+  done
 }
 
+# Returns 0 when "$@" runs `playwright [options] test [args]`: a word that is playwright or
+# */playwright whose first following word not starting with - is test. Any word may be that one, so
+# an option's value before it (`npx -p @playwright/test playwright test`, even `npx -p playwright
+# playwright test`) needs no list of options. Sets e2e_args to the words after test.
+find_playwright_test() {
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      playwright | */playwright)
+        shift
+        local rest=("$@")
+        while [ "$#" -gt 0 ] && [[ "$1" == -* ]]; do shift; done
+        if [ "${1:-}" = test ]; then
+          shift
+          if [ "$#" -gt 0 ]; then e2e_args=("$@"); fi
+          return 0
+        fi
+        if [ "${#rest[@]}" -eq 0 ]; then return 1; fi
+        set -- "${rest[@]}"
+        ;;
+      *) shift ;;
+    esac
+  done
+  return 1
+}
+
+# Sets e2e_args to the words after the start and returns 0 when "$@" starts an E2E run:
+# `npm [options] run|run-script test:e2e [-- args]`, `npm [options] exec|x [options] [--] playwright
+# [options] test [args]`, `npx [options] [--] playwright [options] test [args]`, or `playwright
+# [options] test [args]`. An option's value is read past without a list of options: npm's words
+# before -- are searched for run|run-script followed by test:e2e, or exec|x followed by the playwright
+# form (`npm -w x run test:e2e`: the value x is tried as exec and passed over).
+is_e2e_start() {
+  e2e_args=()
+  case "${1:-}" in
+    npm)
+      shift
+      while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+        case "$1" in
+          run | run-script)
+            if [ "${2:-}" = test:e2e ]; then
+              shift 2
+              [ "${1:-}" = -- ] && shift
+              if [ "$#" -gt 0 ]; then e2e_args=("$@"); fi
+              return 0
+            fi
+            ;;
+          exec | x)
+            if find_playwright_test "${@:2}"; then return 0; fi
+            ;;
+        esac
+        shift
+      done
+      return 1
+      ;;
+    npx)
+      shift
+      find_playwright_test "$@"
+      ;;
+    playwright | */playwright)
+      find_playwright_test "$@"
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# The command line as given, assignments included, for the messages below.
+given="$*"
 assigns=()
 while [ "$#" -gt 0 ] && [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do
   assigns+=("$1")
@@ -66,28 +125,29 @@ while [ "$#" -gt 0 ] && [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do
 done
 
 if [ -z "${E2E_RUN_LOG:-}" ] && is_e2e_start "$@"; then
-  # Each word is shell-quoted (%q leaves plain words as they are), so the line can be pasted back.
   fixed=""
   has_port=""
   if [ "${#assigns[@]}" -gt 0 ]; then
-    printf -v fixed '%q ' "${assigns[@]}"
+    quote_words "${assigns[@]}"
+    fixed="$quoted "
     for a in "${assigns[@]}"; do
       [[ "$a" == E2E_PORT=* ]] && has_port=1
     done
   fi
   if [ -z "$has_port" ]; then
     if [ -n "${E2E_PORT:-}" ]; then
-      printf -v fixed '%sE2E_PORT=%q ' "$fixed" "$E2E_PORT"
+      quote_words "E2E_PORT=$E2E_PORT"
+      fixed+="$quoted "
     else
       fixed+="E2E_PORT=<port> "
     fi
   fi
   fixed+="bash .claude/scripts/e2e-run.sh"
   if [ "${#e2e_args[@]}" -gt 0 ]; then
-    printf -v rest ' %q' "${e2e_args[@]}"
-    fixed+="$rest"
+    quote_words "${e2e_args[@]}"
+    fixed+=" $quoted"
   fi
-  echo "with-disk: not running '$*': e2e-stop.sh cannot stop an E2E run started here (#247)." >&2
+  echo "with-disk: not running '$given': e2e-stop.sh cannot stop an E2E run started here (#247)." >&2
   echo "with-disk: start E2E with: $fixed" >&2
   exit 64
 fi
@@ -98,13 +158,13 @@ if [ "${#assigns[@]}" -gt 0 ]; then
   else
     what="'${assigns[*]}' are environment assignments, not a command. Put them"
   fi
-  printf -v fixed '%q ' "${assigns[@]}"
-  fixed+="bash .claude/scripts/with-disk.sh"
+  quote_words "${assigns[@]}"
+  fixed="$quoted bash .claude/scripts/with-disk.sh"
   if [ "$#" -eq 0 ]; then
     fixed+=" <command>"
   else
-    printf -v rest ' %q' "$@"
-    fixed+="$rest"
+    quote_words "$@"
+    fixed+=" $quoted"
   fi
   echo "with-disk: $what before bash: $fixed" >&2
   exit 64
