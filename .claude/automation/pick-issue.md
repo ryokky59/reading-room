@@ -7,7 +7,7 @@ Orca starts this every 15 minutes in a fresh worktree from `origin/main`, only w
 - `auto`: the planner (or the owner, or step 1 below) found a recommended way to build it and nothing that cannot be undone. Only these are picked up, `idea` or not.
 - `in-progress`: being worked on, as in `CLAUDE.md`. On an `auto` Issue it means this automation is working on it.
 - `auto:blocked`: stopped for the owner, for a reason in `CLAUDE.md` 「Decisions」. When they answer and remove it, the Issue is picked up again (their answer is in the comments).
-- `needs-owner`: a follow-up past the second on one target (step 6), waiting for the owner to say whether to go on. Never add `auto` to it; the owner removes `needs-owner` (and adds `auto`) to go on.
+- `needs-owner`: a follow-up past the second on one target (step 6), waiting for the owner to say whether to go on. It is not picked even with `auto`, and never gets `auto` here; the owner removes `needs-owner` to go on.
 
 ## Steps
 
