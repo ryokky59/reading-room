@@ -14,6 +14,6 @@ Issue numbers from the owner: $ARGUMENTS
 3. When a developer reports a PR, start a `reviewer` agent for it with that PR number.
 4. If the reviewer asks for changes, send the findings back to the developer (SendMessage to the same agent) to fix and push, then review again. Stop after two rounds and report to the owner instead of looping.
 5. If the developer or reviewer left a follow-up (a same-cause path not fixed, a finding out of scope), have the `planner` draft it as an Issue (labels by its rules), and link it in the report.
-6. Merge each PR whose reviewer's 判定 is マージしてよい under `.claude/automation/pick-issue.md` step 5: its conditions, the commands, the migration and the オーナーに確かめてほしいこと comment. Merge one PR at a time, waiting for its deploy (and migration) before the next. A PR that does not meet them stays open.
+6. Ask Codex Reviewer for each PR whose reviewer's 判定 is マージしてよい, and read its review with `check-codex-review.sh`, as `.claude/automation/pick-issue.md` step 3 says. Merge each such PR under that file's step 5: its conditions, the commands, the migration and the オーナーに確かめてほしいこと comment. Merge one PR at a time, waiting for its deploy (and migration) before the next. A PR that does not meet them stays open.
 7. Report to the owner in Japanese, per Issue: the PR URL, the reviewer's 判定, whether it was merged (and the migration applied), what to check on the phone, and, for a PR left open, why.
 8. Then run the `retro` skill for each Issue (Skill tool, args: the PR number) and add its result to the report.

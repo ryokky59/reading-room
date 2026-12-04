@@ -22,6 +22,9 @@ jobs:
       # with-disk.sh's checks for a direct E2E start and an assignment after it, with stub npm, npx,
       # playwright and df (#263). Needs no node.
       - run: bash .github/scripts/test-with-disk.sh
+      # check-codex-review.sh, which pick-issue.md runs before every merge, with a stub gh (the
+      # runner's jq stands in for gh's --jq). Needs no node.
+      - run: bash .github/scripts/test-check-codex-review.sh
       - uses: actions/setup-node@v7
         with:
           node-version: 22
