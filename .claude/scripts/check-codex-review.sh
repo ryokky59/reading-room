@@ -7,9 +7,9 @@
 #
 # Reads the head SHA (`gh pr view --json headRefOid`) and every review on the PR
 # (`gh api .../pulls/<n>/reviews --paginate`). Of the reviews whose commit_id is that SHA and whose
-# body starts with `## Codex Reviewer:`, the latest decides. Prints one line saying why, with the
+# body starts with `## Codex Reviewer:` (not a draft), the latest decides. Prints one line saying why, with the
 # review's URL when there is one, and exits:
-#   0  the latest starts with `## Codex Reviewer: 問題なし`
+#   0  the latest's first line is `## Codex Reviewer: 問題なし` (trailing spaces aside)
 #   1  there is none for the head commit (not asked, not posted, or posted on an older commit)
 #   2  the latest starts with `## Codex Reviewer: 要修正`, or with anything else after the colon
 #   64 bad usage, or the PR or its reviews cannot be read
@@ -35,8 +35,9 @@ fi
 # they were submitted): "<html_url> <first line of the body>". The SHA is checked as hex above, so
 # it can go into the filter as it is.
 if ! lines=$(gh api "repos/$repo/pulls/$pr/reviews" --paginate --jq \
-  ".[] | select(.commit_id == \"$head\") | select((.body // \"\") | startswith(\"$prefix\"))
-   | \"\(.html_url) \(.body | split(\"\n\")[0] | rtrimstr(\"\r\"))\""); then
+  ".[] | select(.commit_id == \"$head\" and .state != \"PENDING\")
+   | select((.body // \"\") | startswith(\"$prefix\"))
+   | \"\(.html_url) \(.body | split(\"\n\")[0] | sub(\"[[:space:]]+$\"; \"\"))\""); then
   echo "check-codex-review: cannot read the reviews of PR #$pr in $repo" >&2
   exit 64
 fi
@@ -51,7 +52,7 @@ latest=$(printf '%s\n' "$lines" | tail -n 1)
 url=${latest%% *}
 heading=${latest#* }
 case "$heading" in
-  "$prefix 問題なし"*)
+  "$prefix 問題なし")
     echo "check-codex-review: PR #$pr passed on $short: $url"
     exit 0
     ;;

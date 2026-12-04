@@ -2,7 +2,7 @@
 # Precheck for the Orca automation 「イシューを自動で進める」 (see pick-issue.md).
 # Exit 0 starts the agent; exit 1 skips this run without starting it (no cost).
 #   - an `auto` Issue is already `in-progress` (an earlier run is still working) → skip
-#   - no open `auto` Issue without `auto:blocked` and `in-progress`, and no open `idea` Issue
+#   - no open `auto` Issue without `auto:blocked`, `in-progress` and `needs-owner`, and no open `idea` Issue
 #     without `auto` or `needs-owner` (step 1 labels or stops those) → skip
 set -euo pipefail
 REPO=ryokky59/reading-room
@@ -39,7 +39,7 @@ busy=$(gh issue list --repo "$REPO" --state open --label auto --label in-progres
 if [ "$busy" -gt 0 ]; then echo "作業中の auto イシューがあるので飛ばす"; exit 1; fi
 
 ready=$(gh issue list --repo "$REPO" --state open --label auto --json number,labels \
-  -q '[.[] | select(all(.labels[]; .name != "auto:blocked" and .name != "in-progress"))] | length')
+  -q '[.[] | select(all(.labels[]; .name != "auto:blocked" and .name != "in-progress" and .name != "needs-owner"))] | length')
 ideas=$(gh issue list --repo "$REPO" --state open --label idea --json number,labels \
   -q '[.[] | select(all(.labels[]; .name != "auto" and .name != "auto:blocked" and .name != "in-progress" and .name != "report" and .name != "needs-owner"))] | length')
 if [ "$ready" -eq 0 ] && [ "$ideas" -eq 0 ]; then echo "拾える auto のイシューも、まだ見ていない idea も無いので飛ばす"; exit 1; fi

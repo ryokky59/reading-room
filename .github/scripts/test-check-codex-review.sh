@@ -114,6 +114,18 @@ check "a later review of another kind does not hide it" 0 "pullrequestreview-1" 
 pages "$(jq -n --arg c $head '{id: 1, commit_id: $c, body: null, html_url: "u"}')"
 check "a review with no body" 1 "no review" 9
 
+pages "$(review 1 $head $'## Codex Reviewer: 問題なし  \n')"
+check "trailing spaces on the heading" 0 "pullrequestreview-1" 9
+
+pages "$(review 1 $head '## Codex Reviewer: 問題なしではない')"
+check "a heading that only begins with 問題なし" 2 "neither" 9
+
+pages "$(review 1 $head '## Codex Reviewer:問題なし')"
+check "no space after the colon" 2 "neither" 9
+
+pages "$(review 1 $head '## Codex Reviewer: 要修正')" "$(review 2 $head '## Codex Reviewer: 問題なし' | jq '.state = "PENDING"')"
+check "a draft review does not count" 2 "pullrequestreview-1" 9
+
 pages "$(review 1 $head '## Codex Reviewer: 保留')"
 check "neither 問題なし nor 要修正" 2 "neither" 9
 
