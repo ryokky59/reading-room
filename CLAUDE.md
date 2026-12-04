@@ -15,6 +15,7 @@ Work is tracked as GitHub Issues in `ryokky59/reading-room` and moves through la
 - `in-progress`: a developer has a branch for it.
 - `auto`: the Orca automation builds it. It picks these up one at a time, develops, reviews and merges them by `.claude/automation/pick-issue.md`. The planner gives it, with `ready`, to every Issue that has a recommended way to go and nothing that cannot be undone.
 - `auto:blocked`: the automation stopped and asked the owner on the Issue, for one of the reasons under Decisions. Removing the label lets it pick the Issue up again.
+- `needs-owner`: a third or later follow-up on one target (`planner.md` 「Follow-ups」). It waits for the owner and never gets `auto`.
 - `curator`: the idea came from a morning report (below), not from the owner. Labeled like any other Issue.
 - `report`: the one Issue where the morning reports arrive as comments. It is not work to pick up.
 
