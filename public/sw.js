@@ -100,9 +100,17 @@ self.addEventListener("notificationclick", (event) => {
   url = url.href;
   event.waitUntil(
     (async () => {
-      // Only the windows this worker controls can be navigated.
+      // Only the windows this worker controls can be navigated, and only where the browser has
+      // WindowClient.navigate. Without it, or when it fails or gives no window, a new one opens.
       const [open] = await self.clients.matchAll({ type: "window" });
-      const shown = open ? await open.navigate(url).catch(() => null) : null;
+      let shown = null;
+      if (open && typeof open.navigate === "function") {
+        try {
+          shown = await open.navigate(url);
+        } catch {
+          shown = null;
+        }
+      }
       return shown ? shown.focus() : self.clients.openWindow(url);
     })(),
   );

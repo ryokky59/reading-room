@@ -149,7 +149,9 @@ async function deliver(
  * had today's, when it is between 12:00 and 21:59 JST, today's picks are chosen, and nobody has
  * opened the app today. `at` stands in for now; with `dry` nothing is sent or written, and the
  * answer says what would be. A push service's 404 or 410 marks the subscription as gone for good;
- * any other failure is logged and tried again on the next run.
+ * any other failure is logged and tried again on the next run. That includes 403 (and 401), which
+ * comes for a subscription made with replaced keys but also for a bad signature of ours (a wrong
+ * VAPID_SUBJECT, a skewed clock): fixing the setting brings it back on the next run (#276).
  */
 export async function sendMorningPush({ at = new Date(), dry = false }: { at?: Date; dry?: boolean } = {}): Promise<PushRun> {
   const day = pickDay(at);
