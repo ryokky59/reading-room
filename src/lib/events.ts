@@ -11,8 +11,9 @@
  * article, `unsee` 未読に戻す on a seen card, `seen_all` すべて既読, `chat` a message to the AI,
  * `original` 元記事を開く, `feed_pause` / `feed_resume` the site's fetching from an article.
  * `visit`: the app was opened, with no article: once per page load (`props.via` `load`, with
- * `nav` the navigation type: `navigate` / `reload` / `back_forward`), and when its tab shows
- * again after 30 minutes or more hidden (`via` `return`, with `away_ms`). See lib/track.ts.
+ * `nav` the navigation type: `navigate` / `reload` / `back_forward`, and `from: "push"` when opened
+ * from the morning's notification), and when its tab shows again after 30 minutes or more hidden
+ * (`via` `return`, with `away_ms`). See lib/track.ts.
  */
 export const EVENT_TYPES = [
   "open",

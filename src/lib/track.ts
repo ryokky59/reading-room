@@ -174,8 +174,9 @@ let loadVisitSent = false;
 let hiddenAt: number | null = null;
 
 /**
- * Sends `visit` once per page load, and again whenever the tab shows after RETURN_AFTER_MS or
- * more hidden (also on a return from the back/forward cache). Call it from an effect; it returns
+ * Sends `visit` once per page load (with `from: "push"` when the URL has `from=push`), and again
+ * whenever the tab shows after RETURN_AFTER_MS or more hidden (also on a return from the
+ * back/forward cache). Call it from an effect; it returns
  * the cleanup. The hidden time is measured with Date.now(): performance.now() stands still while
  * some phones sleep. Not tied to an article: a visit is not a view.
  */
@@ -186,7 +187,11 @@ export function watchVisits() {
     try {
       nav = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
     } catch {}
-    track("visit", { props: markAutomated(nav ? { via: "load", nav } : { via: "load" }) });
+    // Opened from the morning's notification (public/sw.js): ActivityLog then drops `from` from
+    // the URL, so a reload does not count it again.
+    const fromPush = new URLSearchParams(location.search).get("from") === "push";
+    const props: Record<string, unknown> = nav ? { via: "load", nav } : { via: "load" };
+    track("visit", { props: markAutomated(fromPush ? { ...props, from: "push" } : props) });
   }
   function onHide() {
     hiddenAt ??= Date.now();
