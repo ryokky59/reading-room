@@ -34,3 +34,14 @@ export const PICKS_TIMEOUT_MS = 3000;
 
 /** The bearer token /api/cron takes in the E2E runs (e2e/picks.spec.ts). */
 export const CRON_SECRET = "e2e-cron-secret";
+
+/**
+ * The VAPID key pair the app is given while e2e/push.spec.ts runs (setPushKeys in e2e/test.ts), for
+ * the tests only: production has its own, never written down. Everywhere else the app runs without
+ * keys, as Preview does.
+ */
+export const PUSH_KEYS = {
+  VAPID_PUBLIC_KEY: "BGqy45nZqniTJsJxG0HyU4Xm45asi-B0qkbJJvhU27e-hGVpH0sXuFspdgGHmQe3m-lYvfOJuM8G7SK4L61hwZI",
+  VAPID_PRIVATE_KEY: "K9V6cgUnow3gFEHpyFdn2_0OqVJiSBhFpqYYKp6THL0",
+  VAPID_SUBJECT: "mailto:e2e@example.com",
+};

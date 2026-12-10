@@ -4,6 +4,9 @@
 // - FAVICON_SERVICE points here too, and answers by host the way DuckDuckGo does. Any other host
 //   has no icon, so its badge falls back to the initial. redirect.example is answered with a
 //   redirect; GET /favicons/redirected/count tells how many requests reached where it points.
+// - Push services (e2e/push.spec.ts): `POST /push/<status>/<name>` answers with that status and
+//   keeps the request; `GET /push/received/<name>` gives the ones kept for <name>, oldest first,
+//   with the headers and the body in base64.
 import { createServer } from "node:http";
 
 const port = Number(process.env.E2E_STUB_PORT);
@@ -18,7 +21,26 @@ const png = Buffer.from(
 // Requests that reached where redirect.example's redirect points: the app must never follow it.
 let redirected = 0;
 
+type Pushed = { headers: Record<string, string | string[] | undefined>; body: string };
+const pushed = new Map<string, Pushed[]>();
+
 createServer((req, res) => {
+  const push = /^\/push\/(\d{3})\/([\w-]+)$/.exec(req.url ?? "");
+  if (req.method === "POST" && push) {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const [, status, name] = push;
+      pushed.set(name, [...(pushed.get(name) ?? []), { headers: req.headers, body: Buffer.concat(chunks).toString("base64") }]);
+      res.writeHead(Number(status)).end();
+    });
+    return;
+  }
+  const received = /^\/push\/received\/([\w-]+)$/.exec(req.url ?? "");
+  if (received) {
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(pushed.get(received[1]) ?? []));
+    return;
+  }
   if (req.url?.startsWith("/e2e/feeds/")) {
     res.writeHead(200, { "content-type": "application/rss+xml; charset=utf-8" });
     res.end(`<?xml version="1.0" encoding="UTF-8"?>

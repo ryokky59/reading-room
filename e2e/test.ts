@@ -8,10 +8,14 @@ import { CRASHED_FILE, DIRTY_FILE, RESET_SOCKET } from "./env";
 
 export * from "@playwright/test";
 
-/** Asks e2e/server.mts to put the database back to the seed, and waits until the app is up again. */
-function reset() {
+/**
+ * Asks e2e/server.mts to put the database back to the seed, and waits until the app is up again.
+ * `push` also turns the test VAPID keys on or off; left out, they stay as they were.
+ */
+function reset(push?: "on" | "off") {
   return new Promise<void>((resolve, reject) => {
-    const req = request({ socketPath: RESET_SOCKET, path: "/reset", method: "POST" }, (res) => {
+    const path = push ? `/reset?push=${push}` : "/reset";
+    const req = request({ socketPath: RESET_SOCKET, path, method: "POST" }, (res) => {
       let body = "";
       res.on("data", (chunk) => (body += chunk));
       res.on("end", () =>
@@ -30,6 +34,16 @@ function reset() {
  */
 export function resetAfterThis(title: string) {
   writeFileSync(DIRTY_FILE, title);
+}
+
+/**
+ * Restarts the app from the seed with the test VAPID keys (PUSH_KEYS in e2e/env.ts), or without
+ * them, as the rest of the suite runs. For e2e/push.spec.ts: on in beforeAll, off in afterAll. A
+ * reset after a failure keeps the keys as they are.
+ */
+export async function setPushKeys(on: boolean) {
+  await reset(on ? "on" : "off");
+  rmSync(DIRTY_FILE, { force: true });
 }
 
 export const test = base.extend<{ cleanSeed: void }>({

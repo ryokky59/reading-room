@@ -2,6 +2,7 @@
 // - Pages: network first; the last good copy is kept so opened articles read offline.
 // - Build assets (/_next/static): cache first, they are content-hashed.
 // - API calls, server actions and anything non-GET: always network.
+// - Push: the morning's 「今朝の N 本」 notification (src/lib/push.ts); pressing it opens the Board.
 
 const VERSION = "v1";
 const SHELL = `shell-${VERSION}`;
@@ -69,4 +70,40 @@ self.addEventListener("fetch", (event) => {
   } else if (url.pathname.startsWith("/_next/static/")) {
     event.respondWith(assetFirst(request));
   }
+});
+
+// The payload is the JSON src/lib/push.ts sends: title, body, url and tag (the day, so that a
+// notification replaces the one before rather than piling up).
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {}
+  const title = data.title || "今朝の 5 本";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body: data.body || "",
+      tag: data.tag || "picks",
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      data: { url: data.url || "/?from=push" },
+    }),
+  );
+});
+
+// Opens the notification's page in a window of the app that is open, or in a new one.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  let url = new URL((event.notification.data && event.notification.data.url) || "/?from=push", self.location.origin);
+  // Only a page of the app.
+  if (url.origin !== self.location.origin) url = new URL("/?from=push", self.location.origin);
+  url = url.href;
+  event.waitUntil(
+    (async () => {
+      // Only the windows this worker controls can be navigated.
+      const [open] = await self.clients.matchAll({ type: "window" });
+      const shown = open ? await open.navigate(url).catch(() => null) : null;
+      return shown ? shown.focus() : self.clients.openWindow(url);
+    })(),
+  );
 });

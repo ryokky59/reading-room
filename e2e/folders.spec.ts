@@ -7,10 +7,10 @@ import { expect, test, type Page } from "./test";
 const folder = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const feedRow = (page: Page, folderName: string, feedName: string) =>
   folder(page, folderName).getByRole("listitem").filter({ hasText: feedName });
-// 未分類 is not a folder: it has no place in the order, and always comes last.
+// 未分類 is not a folder: it has no place in the order, and always comes last. 通知 (#274) is not one either.
 const folderOrder = (page: Page) =>
   page
-    .locator("main section:not([aria-label='未分類'])")
+    .locator("main section:not([aria-label='未分類']):not([aria-label='通知'])")
     .evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
 const folderMenu = (page: Page, feedName: string) => page.getByRole("combobox", { name: `${feedName} のフォルダ` });
 // A feed's folder menu holds only its current folder until it is touched (#130). Focus it first,

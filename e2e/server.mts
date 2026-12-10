@@ -6,11 +6,14 @@
 // stops the app, copies the seed over its database and starts it again; e2e/test.ts asks for it
 // before the first test after a failure. Copying takes well under a second; seeding again would
 // take as long as the first seed.
+//
+// `POST /reset?push=on` restarts it with the test VAPID keys (PUSH_KEYS), `?push=off` without; a
+// plain `/reset` keeps what the last one chose. Without keys is the default.
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { CRASHED_FILE, DIRTY_FILE, PGLITE_DIR, PORT, RESET_SOCKET, SEED_DIR } from "./env";
+import { CRASHED_FILE, DIRTY_FILE, PGLITE_DIR, PORT, PUSH_KEYS, RESET_SOCKET, SEED_DIR } from "./env";
 
 const log = (message: string) => console.error(`[e2e] ${message}`);
 
@@ -25,11 +28,16 @@ async function seed() {
 }
 
 let app: ChildProcess | undefined;
+/** Whether the app runs with the test VAPID keys. */
+let pushKeys = false;
 
 async function start() {
   rmSync(PGLITE_DIR, { recursive: true, force: true });
   cpSync(SEED_DIR, PGLITE_DIR, { recursive: true });
-  const child = run("node_modules/.bin/next", ["start", "-p", String(PORT)], { PGLITE_DIR });
+  const child = run("node_modules/.bin/next", ["start", "-p", String(PORT)], {
+    PGLITE_DIR,
+    ...(pushKeys ? PUSH_KEYS : {}),
+  });
   app = child;
   // Playwright does not watch its web server once the tests have started. If the app stops on
   // its own, say so where every later test will report it, rather than as a refused connection.
@@ -69,19 +77,22 @@ rmSync(CRASHED_FILE, { force: true });
 rmSync(RESET_SOCKET, { force: true }); // left by a run that was killed
 
 createServer((req, res) => {
-  if (req.method !== "POST" || req.url !== "/reset") {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  const push = url.searchParams.get("push");
+  if (req.method !== "POST" || url.pathname !== "/reset" || (push !== null && push !== "on" && push !== "off")) {
     res.writeHead(404).end();
     return;
   }
   const started = Date.now();
   const done = resetting.then(async () => {
+    if (push !== null) pushKeys = push === "on";
     await stop();
     await start();
   });
   resetting = done.catch(() => {});
   done.then(
     () => {
-      log(`database put back to the seed and app restarted in ${Date.now() - started} ms`);
+      log(`database put back to the seed and app restarted${pushKeys ? " with push keys" : ""} in ${Date.now() - started} ms`);
       res.writeHead(204).end();
     },
     (error: unknown) => {

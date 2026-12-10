@@ -3,9 +3,11 @@ import { AddFeedForm } from "@/components/AddFeedForm";
 import { FeedFolderSelect, FeedFoldersProvider } from "@/components/FeedFolderSelect";
 import { Header } from "@/components/Header";
 import { FolderHeader } from "@/components/FolderHeader";
+import { PushToggle } from "@/components/PushToggle";
 import { createFolder, deleteFeed, setFeedEnabled } from "@/lib/actions";
 import { articles, feeds, folders, getDb, type Feed } from "@/lib/db";
 import { formatDateTime } from "@/lib/format";
+import { vapidKeys } from "@/lib/push";
 
 export const dynamic = "force-dynamic";
 // Adding a feed imports its articles right away.
@@ -77,6 +79,8 @@ export default async function FeedsPage() {
           />
           <button className="pressable shrink-0 rounded-full border border-line px-4 py-1.5 text-sm">フォルダを作成</button>
         </form>
+        {/* The key is read per request, not built in (NEXT_PUBLIC_), so it can be set without a build. */}
+        <PushToggle publicKey={vapidKeys()?.publicKey ?? null} />
         <p className="text-sm text-muted">
           新着はおよそ1時間おきに自動で取り込みます。止めたフィードは取り込みの対象から外れます。
         </p>

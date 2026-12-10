@@ -6,6 +6,7 @@ Read this before writing or changing a test in `e2e/`, before running the suite,
 
 - The specs run against a production build with a seeded PGlite database (`e2e/seed.mts`). They must not call the Anthropic API or the network.
 - Import `test` from `./test`, not from `@playwright/test`: after a failed test it puts the database back to the seed, so a retry and the tests after it start clean.
+- The app runs without VAPID keys, as Preview does, so nothing is ever pushed. `e2e/push.spec.ts` restarts it from the seed with the test pair (`PUSH_KEYS` in `e2e/env.ts`) through `setPushKeys` in `e2e/test.ts`, and without them again after; a reset after a failure keeps them as they were. Headless Chromium has no push service: a test of 「通知」 on `/feeds` stands in for `pushManager` and the permission prompt with `page.addInitScript`, and `e2e/stub.mts` plays the push service (#274).
 - The Service Worker is blocked (`serviceWorkers: "block"` in `playwright.config.ts`), because `page.route` does not reach the requests of a page a Service Worker controls. A test that needs it turns it on for its own describe (`test.use({ serviceWorkers: "allow" })`) and cuts the network with `context.setOffline()`, not `page.route`. Only reloading an opened article offline is covered that way (`leave.spec.ts`, #128); any other change to offline reading or cached pages is checked in a real browser, and the PR says so.
 
 ## Writing a test
