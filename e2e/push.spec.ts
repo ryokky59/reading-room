@@ -1,4 +1,7 @@
 import { createDecipheriv, createECDH, createHmac, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createContext, runInContext } from "node:vm";
 import { pickDay } from "../src/lib/format";
 import { CRON_SECRET, PUSH_KEYS, STUB_PORT } from "./env";
 import { expect, resetAfterThis, setPushKeys, test, type Page, type Request } from "./test";
@@ -163,6 +166,108 @@ test.describe("通知から開く (?from=push)", () => {
   });
 });
 
+test.describe("通知を押す (public/sw.js の notificationclick)", () => {
+  // Headless Chromium cannot press a notification: the worker's script runs in a vm with a fake
+  // `self`, and the test waits for what the handler gave event.waitUntil (#276).
+  const ORIGIN = "https://reading-room.test";
+  const SW = readFileSync(resolve(__dirname, "../public/sw.js"), "utf8");
+
+  type Window = { navigate?: (url: string) => Promise<unknown>; focus: () => Promise<unknown> };
+
+  /** Loads sw.js with `windows` open and returns a function that presses a notification. */
+  function worker(windows: Window[]) {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const opened: string[] = [];
+    const self = {
+      location: { origin: ORIGIN },
+      addEventListener: (type: string, fn: (event: unknown) => void) => listeners.set(type, fn),
+      clients: {
+        matchAll: async () => windows,
+        openWindow: async (url: string) => {
+          opened.push(url);
+          return null;
+        },
+        claim: async () => {},
+      },
+      registration: {},
+      skipWaiting: () => {},
+    };
+    runInContext(SW, createContext({ self, URL, console }));
+    const click = async (data: unknown) => {
+      let done: Promise<unknown> = Promise.resolve();
+      let closed = 0;
+      listeners.get("notificationclick")!({
+        notification: { data, close: () => closed++ },
+        waitUntil: (p: Promise<unknown>) => (done = p),
+      });
+      await done;
+      expect(closed).toBe(1);
+    };
+    return { click, opened };
+  }
+
+  /** A window that counts its navigate and focus; `navigate` gives what `answer` says. */
+  function window(answer: "self" | "null" | "reject" | "none") {
+    const calls = { navigate: 0, focus: 0 };
+    const win: Window = {
+      focus: async () => {
+        calls.focus++;
+        return win;
+      },
+    };
+    if (answer !== "none") {
+      win.navigate = async () => {
+        calls.navigate++;
+        if (answer === "reject") throw new TypeError("not controlled");
+        return answer === "self" ? win : null;
+      };
+    }
+    return { win, calls };
+  }
+
+  const PUSH_URL = { url: "/?from=push" };
+
+  test("窓が無ければ <origin>/?from=push を新しく開く", async () => {
+    const { click, opened } = worker([]);
+    await click(PUSH_URL);
+    expect(opened).toEqual([`${ORIGIN}/?from=push`]);
+  });
+
+  test("navigate の無い窓しか無ければ、止まらずに新しく開く", async () => {
+    const { win, calls } = window("none");
+    const { click, opened } = worker([win]);
+    await click(PUSH_URL);
+    expect(opened).toEqual([`${ORIGIN}/?from=push`]);
+    expect(calls.focus).toBe(0);
+  });
+
+  for (const answer of ["reject", "null"] as const) {
+    test(`navigate が ${answer === "reject" ? "失敗する" : "null を返す"}窓なら新しく開く`, async () => {
+      const { win, calls } = window(answer);
+      const { click, opened } = worker([win]);
+      await click(PUSH_URL);
+      expect(opened).toEqual([`${ORIGIN}/?from=push`]);
+      expect(calls).toEqual({ navigate: 1, focus: 0 });
+    });
+  }
+
+  test("navigate が窓を返せばその窓を前に出し、新しく開かない。2 回押しても同じ", async () => {
+    const { win, calls } = window("self");
+    const { click, opened } = worker([win]);
+    await click(PUSH_URL);
+    expect(calls).toEqual({ navigate: 1, focus: 1 });
+    await click(PUSH_URL);
+    expect(calls).toEqual({ navigate: 2, focus: 2 });
+    expect(opened).toEqual([]);
+  });
+
+  test("別の origin の url は <origin>/?from=push に変える", async () => {
+    const { click, opened } = worker([]);
+    await click({ url: "https://example.com/" });
+    expect(opened).toEqual([`${ORIGIN}/?from=push`]);
+  });
+});
+
 test.describe("鍵あり", () => {
   // Subscriptions a test saved, deleted after it so the next one starts with none.
   const saved: Subscription[] = [];
@@ -274,43 +379,59 @@ test.describe("鍵あり", () => {
     expect(await received(page, sub)).toHaveLength(1);
   });
 
-  test("送信が 410 を返した購読には failed_at が入り、次の回は no-subscriptions。オンにし直すと送る", async ({ page }) => {
+  test("送信が 410 を返した購読には failed_at が入り、次の回は no-subscriptions。オンにし直すと送る先に戻る(同じ日は already-sent)", async ({ page }) => {
     const sub = subscription(410);
     await save(page, sub);
     expect(await runPush(page, jst(today(), "12:30"), false)).toMatchObject({ targets: 1, sent: 0, gone: 1, failed: 0 });
     expect(await received(page, sub)).toHaveLength(1);
     expect(await runPush(page, jst(today(), "13:30"), false)).toMatchObject({ skipped: "no-subscriptions", targets: 0 });
     expect(await received(page, sub)).toHaveLength(1);
-    // Saved again (the owner turned it on again): it is sent to again.
+    // Saved again (the owner turned it on again): it is a target again, and today's was sent already.
     await save(page, sub);
     expect(await runPush(page, jst(today(), "13:30"))).toMatchObject({ skipped: "already-sent" });
   });
 
-  test("送信がほかの理由で失敗した購読には、次の回にもう一度送る", async ({ page }) => {
-    const sub = subscription(500);
-    await save(page, sub);
-    expect(await runPush(page, jst(today(), "12:30"), false)).toMatchObject({ targets: 1, sent: 0, gone: 0, failed: 1 });
-    expect(await runPush(page, jst(today(), "13:30"), false)).toMatchObject({ targets: 1, sent: 0, gone: 0, failed: 1 });
-    expect(await received(page, sub)).toHaveLength(2);
-  });
+  // 403 is what a push service answers for a subscription made with replaced keys, and also for a
+  // bad signature of ours: tried again, so that fixing the setting brings it back (#276).
+  for (const status of [500, 403]) {
+    test(`送信がほかの理由で失敗した購読には、次の回にもう一度送る (${status})`, async ({ page }) => {
+      const sub = subscription(status);
+      await save(page, sub);
+      expect(await runPush(page, jst(today(), "12:30"), false)).toMatchObject({ targets: 1, sent: 0, gone: 0, failed: 1 });
+      expect(await runPush(page, jst(today(), "13:30"), false)).toMatchObject({ targets: 1, sent: 0, gone: 0, failed: 1 });
+      expect(await received(page, sub)).toHaveLength(2);
+    });
+  }
 
   test.describe("フィードの「通知」", () => {
     /**
      * Stands in for the browser's push service and permission prompt: headless Chromium has no push
      * service to subscribe to. `subscribed` starts it on. window.__push counts what was done; it is
      * kept in sessionStorage, as the browser keeps its subscription across a reload.
+     *
+     * With `old`, the browser starts holding `old` made with another key than the server's (the keys
+     * were replaced, #276), and `sub` is made with the server's: both tell their key
+     * (`options.applicationServerKey`), and __push also counts `old`'s unsubscribe. Without `old`,
+     * no subscription tells its key, as before.
      */
-    async function fakePush(page: Page, sub: Subscription, subscribed = false) {
+    async function fakePush(page: Page, sub: Subscription, subscribed = false, old?: Subscription) {
+      const serverKey = [...Buffer.from(PUSH_KEYS.VAPID_PUBLIC_KEY, "base64url")];
+      const oldKey = old && [...old.ecdh.getPublicKey()];
       await page.addInitScript(
-        ({ json, subscribed }) => {
+        ({ json, subscribed, oldJson, serverKey, oldKey }) => {
+          type State = { subscribed: boolean; unsubscribed: number; old?: boolean; oldUnsubscribed?: number };
           const kept = sessionStorage.getItem("e2e-push");
-          const state: { subscribed: boolean; unsubscribed: number } = kept
+          const state: State = kept
             ? JSON.parse(kept)
-            : { subscribed, unsubscribed: 0 };
+            : oldJson
+              ? { subscribed: true, unsubscribed: 0, old: true, oldUnsubscribed: 0 }
+              : { subscribed, unsubscribed: 0 };
           const keep = () => sessionStorage.setItem("e2e-push", JSON.stringify(state));
           (window as unknown as { __push: typeof state }).__push = state;
+          const options = (key: number[]) => ({ userVisibleOnly: true, applicationServerKey: new Uint8Array(key).buffer });
           const made = {
             endpoint: json.endpoint,
+            ...(oldJson && { options: options(serverKey) }),
             toJSON: () => json,
             unsubscribe: async () => {
               state.subscribed = false;
@@ -319,9 +440,23 @@ test.describe("鍵あり", () => {
               return true;
             },
           };
+          const madeOld = oldJson && {
+            endpoint: oldJson.endpoint,
+            options: options(oldKey!),
+            toJSON: () => oldJson,
+            unsubscribe: async () => {
+              state.subscribed = false;
+              state.old = false;
+              state.oldUnsubscribed!++;
+              keep();
+              return true;
+            },
+          };
           const pushManager = {
-            getSubscription: async () => (state.subscribed ? made : null),
+            getSubscription: async () => (state.subscribed ? (state.old ? madeOld : made) : null),
             subscribe: async () => {
+              // As the browser does while it holds a subscription made with another key.
+              if (state.subscribed && state.old) throw new DOMException("another key", "InvalidStateError");
               state.subscribed = true;
               keep();
               return made;
@@ -334,11 +469,16 @@ test.describe("鍵あり", () => {
           Object.defineProperty(Notification, "permission", { configurable: true, get: () => "default" });
           Notification.requestPermission = async () => "granted";
         },
-        { json: sub.json, subscribed },
+        { json: sub.json, subscribed, oldJson: old?.json ?? null, serverKey, oldKey: oldKey ?? null },
       );
     }
     const pushState = (page: Page) =>
-      page.evaluate(() => (window as unknown as { __push: { subscribed: boolean; unsubscribed: number } }).__push);
+      page.evaluate(
+        () =>
+          (window as unknown as { __push: { subscribed: boolean; unsubscribed: number; old?: boolean; oldUnsubscribed?: number } })
+            .__push,
+      );
+    const STALE = "サーバーの通知の鍵が変わりました。オンにし直してください";
 
     test("オンにすると購読が保存されて送る先になり、オフにすると消える", async ({ page }) => {
       const sub = subscription(201);
@@ -408,6 +548,63 @@ test.describe("鍵あり", () => {
         expect(await runPush(page, jst(today(), "12:30"))).toMatchObject({ skipped: null, targets: 1 });
       });
     }
+
+    test("鍵が変わった後の購読は「鍵が変わりました」とオフに出て、押すと古い行と購読を消して新しい鍵でオンになる", async ({ page }) => {
+      const old = subscription(201);
+      await save(page, old);
+      const sub = subscription(201);
+      saved.push(sub);
+      await fakePush(page, sub, false, old);
+      await page.goto("/feeds");
+      await expect(pushSection(page)).toContainText(STALE);
+      await expect(toggle(page)).toHaveAttribute("aria-checked", "false");
+      await expect(toggle(page)).toBeEnabled();
+      expect(await runPush(page, jst(today(), "12:30"))).toMatchObject({ skipped: null, targets: 1 });
+
+      await toggle(page).click();
+      await expect(toggle(page)).toHaveAttribute("aria-checked", "true");
+      await expect(pushSection(page)).not.toContainText(STALE);
+      await expect(failed(page)).toHaveCount(0);
+      expect(await pushState(page)).toEqual({ subscribed: true, unsubscribed: 0, old: false, oldUnsubscribed: 1 });
+      // One target, not two: the old row went and the new one was saved (it is the one turning off deletes).
+      expect(await runPush(page, jst(today(), "12:30"))).toMatchObject({ skipped: null, targets: 1 });
+
+      await page.reload();
+      await expect(toggle(page)).toHaveAttribute("aria-checked", "true");
+      await expect(pushSection(page)).not.toContainText(STALE);
+
+      await toggle(page).click();
+      await expect(toggle(page)).toHaveAttribute("aria-checked", "false");
+      expect(await pushState(page)).toEqual({ subscribed: false, unsubscribed: 1, old: false, oldUnsubscribed: 1 });
+      expect(await runPush(page, jst(today(), "12:30"))).toMatchObject({ skipped: "no-subscriptions" });
+    });
+
+    test("鍵が変わった後、オフラインで古い行を消せないと「保存できませんでした」が出て「鍵が変わりました」のまま。もう一度押すとオンになる", async ({ page }) => {
+      const old = subscription(201);
+      await save(page, old);
+      const sub = subscription(201);
+      saved.push(sub);
+      await fakePush(page, sub, false, old);
+      await page.goto("/feeds");
+      await expect(pushSection(page)).toContainText(STALE);
+      await page.route("**/api/push", (route) => route.abort("internetdisconnected"));
+      await toggle(page).click();
+      await expect(failed(page)).toBeVisible();
+      await expect(toggle(page)).toHaveAttribute("aria-checked", "false");
+      await expect(toggle(page)).toBeEnabled();
+      await expect(pushSection(page)).toContainText(STALE);
+      expect(await pushState(page)).toEqual({ subscribed: true, unsubscribed: 0, old: true, oldUnsubscribed: 0 });
+      // The old row is kept: still the one target.
+      expect(await runPush(page, jst(today(), "12:30"))).toMatchObject({ skipped: null, targets: 1 });
+      await expect(page.getByText("This page couldn't load")).toHaveCount(0);
+
+      await page.unrouteAll();
+      await toggle(page).click();
+      await expect(toggle(page)).toHaveAttribute("aria-checked", "true");
+      await expect(failed(page)).toHaveCount(0);
+      expect(await pushState(page)).toEqual({ subscribed: true, unsubscribed: 0, old: false, oldUnsubscribed: 1 });
+      expect(await runPush(page, jst(today(), "12:30"))).toMatchObject({ skipped: null, targets: 1 });
+    });
 
     test("PushManager の無いブラウザでは「ホーム画面に追加したアプリで開くと使えます」と出てオンにできない", async ({ page }) => {
       await page.addInitScript(() => {

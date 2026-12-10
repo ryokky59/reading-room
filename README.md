@@ -53,13 +53,13 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron
 - **オン・オフ**: 「フィード」タブの「通知」で端末ごとに切り替える。オンにすると通知の許可を求め、ブラウザの購読(PushSubscription)を `POST /api/push` で `push_subscriptions` に保存する。オフにすると `DELETE /api/push` でその行を消し、購読も解く。iPhone ではホーム画面に追加したアプリ(iOS 16.4 以上)でだけ使える。
 - **送る時**: 毎時の cron(`/api/cron`)が、今朝の 5 本を選んだ後、フィードの取得の前に、次のすべてを満たす時に送る。JST の 12:00〜21:59(Hobby の cron は時刻がずれるので、12 時台の回が来なければ次の回で送る)・その購読にその日(JST 6:00 で切り替わる)まだ送っていない(`last_sent_day`)・その日の picks がある・その日の 6:00 から本番で人の `visit` も `open` もない(`props->>'automated' IS NULL`。判定は `src/lib/push.ts` の `visitedOn`。サーバーが行動ログを書くのと同じ `env` の行だけを見るので、本番では `env = 'production'`)。
 - **中身**: 題は「今朝の N 本」、本文は 1 本目の題名(日本語の題があればそれ)。`tag` は日付で、同じ日の通知は重ならない。
-- **失敗**: プッシュサービスが 404/410 を返した購読は `failed_at` を入れて以後送らない(行は消さない。オンにし直すと戻る)。それ以外の失敗はログに出し、次の回にやり直す。通知の処理が失敗しても cron は取得を続ける。
+- **失敗**: プッシュサービスが 404/410 を返した購読(端末が購読をやめた)は `failed_at` を入れて以後送らない(行は消さない。オンにし直すと戻る)。それ以外の失敗は 403/401 も含めてログに出し、`failed_at` は入れず、次の回にやり直す。403 は鍵の違う購読(下の「鍵」の 4)にも、サーバーの署名の誤り(`VAPID_SUBJECT`・鍵の形式・時計のずれ)にも返るので、後者を直せば次の回から届くようにしている(#276)。通知の処理が失敗しても cron は取得を続ける。
 - **確かめる**: `curl -H "Authorization: Bearer $CRON_SECRET" "<URL>/api/cron?only=push&dry=1"` が、送る先の数(`targets`)・題・本文、送らない時はその理由(`skipped`: `no-keys` / `outside-hours` / `no-subscriptions` / `already-sent` / `no-picks` / `visited`)を返す。`at=<ISO 時刻>` で時刻を変えられる。`dry=1` を外すと本当に送る。
 - **鍵**: VAPID の鍵の組を `VAPID_PUBLIC_KEY`、`VAPID_PRIVATE_KEY`、`VAPID_SUBJECT`(`mailto:` か本番の URL)から読む。どれかが無ければ送らず、「通知」に「サーバーに通知の鍵がありません」と出てオンにできない(`POST /api/push` も 503)。公開鍵はサーバーから画面に渡すので(`NEXT_PUBLIC_` ではない)、ビルドし直さずに入れ替えられる。入れ方(秘密鍵は画面・ログ・コメントに出さない):
   1. `npx web-push generate-vapid-keys --json` の出力を `node` で分けて、`vercel env add VAPID_PUBLIC_KEY production` と `vercel env add VAPID_PRIVATE_KEY production`(Sensitive)に標準入力で渡す。`VAPID_SUBJECT` も同じように入れる。CLI が使えなければ Vercel MCP の `create_project_env`(Production のみ、秘密鍵は sensitive)。
   2. 環境変数は次のデプロイから効く。入れた後に本番をもう一度デプロイする。
   3. Preview には入れない。Preview と本番は `DATABASE_URL` が同じなので、Preview から購読すると本番の表に入る(鍵が無ければ Preview ではオンにできない)。
-  4. 鍵を入れ替えると、それまでの購読には送れなくなる(404/410 で `failed_at` が入る)。各端末でオンにし直す。
+  4. 鍵を入れ替えると、それまでの購読にはプッシュサービスが 403 を返す(Apple・FCM。サービスによっては 401)。上の「失敗」の通り一時的な失敗として毎回送り直してログに出し、`failed_at` は入らない。各端末で「フィード」の「通知」を開くと「サーバーの通知の鍵が変わりました。オンにし直してください」と出てオフに見えるので、オンにし直すと古い購読の行が消えて新しい購読が保存される。開き直していない端末の分は、開くまで毎時のログに出続ける。購読の鍵を教えないブラウザではこの注記が出ずオンのままに見えるので、オフにしてからオンにする。
 
 ## 行動ログ
 

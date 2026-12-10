@@ -3,14 +3,17 @@
 import { useEffect, useState } from "react";
 
 // 「通知」 on /feeds: turns the morning's 「今朝の N 本」 notification (lib/push.ts) on and off for this
-// browser. What it shows follows the browser: on while it holds a push subscription.
+// browser. What it shows follows the browser: on while it holds a push subscription made with the
+// server's key. One made with another key (the keys were replaced, README 「通知」) is "stale": the
+// push service refuses it, so it shows off and asks to be turned on again.
 
-type State = "checking" | "no-keys" | "unsupported" | "denied" | "off" | "on";
+type State = "checking" | "no-keys" | "unsupported" | "denied" | "off" | "on" | "stale";
 
 const NOTE: Partial<Record<State, string>> = {
   "no-keys": "サーバーに通知の鍵がありません",
   unsupported: "ホーム画面に追加したアプリで開くと使えます",
   denied: "設定アプリで通知を許可してください",
+  stale: "サーバーの通知の鍵が変わりました。オンにし直してください",
 };
 
 /** Whether this browser can take push messages: not Safari on iOS outside a home-screen app. */
@@ -24,11 +27,25 @@ function keyBytes(base64url: string) {
   return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 }
 
-async function currentState(): Promise<State> {
+/**
+ * Whether `subscription` was made with `publicKey`. A browser that does not tell its key
+ * (no `options.applicationServerKey`) is taken to have the right one.
+ */
+function sameKey(subscription: PushSubscription, publicKey: string) {
+  const held = subscription.options?.applicationServerKey;
+  if (!held) return true;
+  const a = new Uint8Array(held);
+  const b = keyBytes(publicKey);
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+async function currentState(publicKey: string): Promise<State> {
   if (!supported()) return "unsupported";
   if (Notification.permission === "denied") return "denied";
   const registration = await navigator.serviceWorker.ready;
-  return (await registration.pushManager.getSubscription()) ? "on" : "off";
+  const subscription = await registration.pushManager.getSubscription();
+  if (!subscription) return "off";
+  return sameKey(subscription, publicKey) ? "on" : "stale";
 }
 
 async function send(method: "POST" | "DELETE", body: unknown) {
@@ -49,7 +66,7 @@ export function PushToggle({ publicKey }: { publicKey: string | null }) {
   useEffect(() => {
     if (!publicKey) return;
     let live = true;
-    currentState().then(
+    currentState(publicKey).then(
       (next) => live && setState(next),
       () => live && setState("off"),
     );
@@ -90,12 +107,28 @@ export function PushToggle({ publicKey }: { publicKey: string | null }) {
     setState("off");
   }
 
+  /**
+   * From "stale": the old subscription's row and the subscription go first, since the browser will
+   * not subscribe with a new key while one with another key is held (InvalidStateError). If the row
+   * cannot be deleted, both are kept and it stays stale.
+   */
+  async function renew(key: string) {
+    const registration = await navigator.serviceWorker.ready;
+    const old = await registration.pushManager.getSubscription();
+    if (old) {
+      await send("DELETE", { endpoint: old.endpoint });
+      await old.unsubscribe();
+    }
+    setState("off");
+    await turnOn(key);
+  }
+
   async function toggle() {
     if (!publicKey || busy) return;
     setBusy(true);
     setFailed(false);
     try {
-      await (state === "on" ? turnOff() : turnOn(publicKey));
+      await (state === "on" ? turnOff() : state === "stale" ? renew(publicKey) : turnOn(publicKey));
     } catch {
       setFailed(true);
     } finally {
@@ -104,7 +137,7 @@ export function PushToggle({ publicKey }: { publicKey: string | null }) {
   }
 
   const on = state === "on";
-  const usable = state === "on" || state === "off";
+  const usable = state === "on" || state === "off" || state === "stale";
   const note = NOTE[state];
   return (
     <section aria-label="通知" className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-4">
