@@ -162,6 +162,23 @@ cases=$((cases + 1))
 [ "$(cat "$state/precheck-gh-failures")" = 2 ] && [ ! -e "$state/precheck-gh-woke" ] ||
   fail "a lock held past the wait: it counted or marked the agent as started:"
 
+# PRECHECK_ROOT points the cleanup at another checkout (the bot runs a copy of precheck.sh from
+# outside any checkout): a local branch already on origin/main there is deleted.
+git init -q --bare -b main "$tmp/origin.git"
+git clone -q "$tmp/origin.git" "$tmp/checkout" 2>/dev/null
+git -C "$tmp/checkout" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+git -C "$tmp/checkout" push -q origin HEAD:main
+git -C "$tmp/checkout" branch issue-1-done
+rm -rf "$state"/*
+echo none >"$tmp/mode"
+code=0
+out=$(PRECHECK_ROOT="$tmp/checkout" PATH="$tmp/bin:$PATH" STUB_MODE_FILE="$tmp/mode" \
+  READING_ROOM_STATE_DIR="$state" "$BASH" "$tmp/repo/.claude/automation/precheck.sh" 2>&1) || code=$?
+cases=$((cases + 1))
+[ "$code" = 1 ] && [[ "$out" == *"マージ済みのブランチを消す: issue-1-done"* ]] &&
+  ! git -C "$tmp/checkout" rev-parse -q --verify issue-1-done >/dev/null ||
+  fail "PRECHECK_ROOT: the merged branch in that checkout should be deleted (exit $code):"
+
 if [ "$failures" -gt 0 ]; then
   echo "test-precheck: $failures of $cases cases failed" >&2
   exit 1
