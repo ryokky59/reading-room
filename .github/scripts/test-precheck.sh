@@ -116,12 +116,12 @@ started=$(cat "$tmp"/par?.code | grep -c '^0$' || true)
 out=$(cat "$tmp"/par?)
 [ "$started" = 1 ] || fail "overlapping prechecks: $started of 5 started the agent (want 1):"
 [ "$(cat "$state/precheck-gh-failures")" = 7 ] || fail "overlapping prechecks: count is $(cat "$state/precheck-gh-failures") (want 7):"
-[ ! -e "$state/precheck-gh-lock" ] || fail "overlapping prechecks: the lock was left behind:"
+[ ! -L "$state/precheck-gh-lock" ] || fail "overlapping prechecks: the lock was left behind:"
 
 # A live lock is waited for, not taken over: three prechecks wait while it is held (longer than the
 # 5 seconds after which an earlier version took a lock over), then all count.
 rm -rf "$state"/*
-mkdir "$state/precheck-gh-lock"
+ln -s "$(date +%s)" "$state/precheck-gh-lock"
 for i in 1 2 3; do
   (
     PATH="$tmp/bin:$PATH" STUB_MODE_FILE="$tmp/mode" READING_ROOM_STATE_DIR="$state" \
@@ -134,32 +134,17 @@ cases=$((cases + 1))
 out=$(cat "$tmp"/wait?)
 [ ! -e "$state/precheck-gh-failures" ] && ! ls "$tmp"/wait?.done >/dev/null 2>&1 ||
   fail "held lock: a precheck counted or finished while another held the lock:"
-rm -rf "$state/precheck-gh-lock"
+rm -f "$state/precheck-gh-lock"
 wait
 out=$(cat "$tmp"/wait?)
 [ "$(cat "$state/precheck-gh-failures" 2>/dev/null)" = 3 ] || fail "held lock: count is $(cat "$state/precheck-gh-failures" 2>/dev/null) after the lock was freed (want 3):"
 [ "$(grep -c 'エージェントを起こして' <<<"$out" || true)" = 1 ] || fail "held lock: the agent should be started once:"
 
-# A lock with no time in it (its holder was killed right after taking it) gets one from a waiter.
-rm -rf "$state"/*
-mkdir "$state/precheck-gh-lock"
-echo fail >"$tmp/mode"
-PATH="$tmp/bin:$PATH" STUB_MODE_FILE="$tmp/mode" READING_ROOM_STATE_DIR="$state" \
-  GIT_CEILING_DIRECTORIES="$tmp" "$BASH" "$tmp/repo/.claude/automation/precheck.sh" >/dev/null 2>&1 &
-pid=$!
-sleep 1
-cases=$((cases + 1))
-out=
-grep -qE '^[0-9]+$' "$state/precheck-gh-lock/at" 2>/dev/null || fail "a lock with no time: no waiter wrote one:"
-kill "$pid" 2>/dev/null || true
-wait "$pid" 2>/dev/null || true
-
 # A lock left by a killed precheck (taken more than 2 minutes ago) is taken over.
 rm -rf "$state"/*
-mkdir "$state/precheck-gh-lock"
-echo $(($(date +%s) - 300)) >"$state/precheck-gh-lock/at"
+ln -s $(($(date +%s) - 300)) "$state/precheck-gh-lock"
 run "a stale lock is taken over"           fail 1 "（1 回続けて）" 1 no
-[ ! -e "$state/precheck-gh-lock" ] || fail "a stale lock is taken over: a lock was left:"
+[ ! -L "$state/precheck-gh-lock" ] || fail "a stale lock is taken over: a lock was left:"
 
 if [ "$failures" -gt 0 ]; then
   echo "test-precheck: $failures of $cases cases failed" >&2
