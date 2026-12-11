@@ -25,7 +25,7 @@ Rules:
 - Issues are drafted by the `planner` agent, including small follow-ups from a review.
 - One Issue, one branch, one PR. Branch names are `issue-<number>-<short-slug>`.
 - Never push to `main` directly. A PR is merged once the reviewer's 判定 is マージしてよい and every check passes, under the conditions in `.claude/automation/pick-issue.md` step 5: by the automation, or by the session that ran `/dev`. The developer and reviewer agents themselves do not merge.
-- A PR body starts with `Closes #<number>` (`Refs #<number>` when its Issue still waits for a production setting, below) and lists how each acceptance criterion was checked.
+- A PR body starts with `Closes #<number>` and lists how each acceptance criterion was checked.
 - What only a real phone or the Vercel preview can show does not hold a PR back. It is written after merging in a PR comment under オーナーに確かめてほしいこと, and the owner checks it on their phone (#77).
 - After each Issue's PR is reviewed, run a retrospective (`/retro`). It prefers a mechanism (a script, a shared test helper, a CI check) to a new sentence, puts a sentence where only that work reads it (`e2e/README.md`, an agent's file, `pick-issue.md`) rather than here, merges it into the nearest rule or deletes an outdated one, and may end with no change. This file keeps only what every task needs. Process changes go in their own PR on a `retro-<issue>-<slug>` branch.
 
@@ -37,7 +37,7 @@ Stop and ask the owner (`auto:blocked`, with the options and what each would do)
 
 - there is no recommended option, or several options and none is marked as the one to take; or
 - the step cannot be undone: deleting or overwriting production data (a migration that drops a table or column, or rewrites or deletes rows; a delete from production outside a migration), deleting a feed's history, or anything else whose loss a revert does not bring back; or
-- it needs something only the owner can give or agree to: a secret's value, a login (`npx neonctl auth`), a paid plan, or a production setting (adding, changing or removing a Vercel Production environment variable or key, even one an agent can make, or starting to use a new external service or account). Only that step waits for the owner's 「よい」 on the Issue: code that works without it still merges (`pick-issue.md` step 4).
+- it needs something only the owner can give or agree to: a secret's value, a login (`npx neonctl auth`), a paid plan, or a production setting (adding, changing or removing a Vercel Production environment variable or key, even one an agent can make, or starting to use a new external service or account). Only that step waits: code that works without it still merges, and the step gets its own Issue that waits for the owner's 「よい」 (`pick-issue.md` step 4).
 
 A new dependency, a change to AI cost, a schema migration that only adds, and a change to these process files are not reasons to stop by themselves: they follow the recommendation like anything else, and the PR says what they cost.
 
