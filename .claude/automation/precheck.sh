@@ -10,8 +10,8 @@
 #     count. On 12/10-12/11 a broken gh cache failed every run for three hours, and `set -e` skipped
 #     them all with no output, so nobody heard of it.
 #     The count lives outside the repository, in $READING_ROOM_STATE_DIR (default
-#     ~/.cache/reading-room): precheck-gh-failures holds the count, precheck-gh-woke marks that the
-#     agent was started. .github/scripts/test-precheck.sh tests this with a stub gh.
+#     ~/.cache/reading-room): precheck-gh-failures holds the count, precheck-gh-woke (a directory) marks
+#     that the agent was started. .github/scripts/test-precheck.sh tests this with a stub gh.
 set -euo pipefail
 REPO=ryokky59/reading-room
 ORCA=/Applications/Orca.app/Contents/Resources/bin/orca
@@ -46,30 +46,39 @@ cleanup || echo "片付けに失敗した（判定は続ける）"
 STATE_DIR=${READING_ROOM_STATE_DIR:-$HOME/.cache/reading-room}
 FAILS="$STATE_DIR/precheck-gh-failures"
 WOKE="$STATE_DIR/precheck-gh-woke"
+LOCK="$STATE_DIR/precheck-gh-lock"
 WAKE_AFTER=3
 errf=$(mktemp)
 trap 'rm -f "$errf"' EXIT
 
 # gh_failed <reason>: counts one more failure in a row, then skips, or starts the agent once.
+# Prechecks can overlap, so the count is updated under a lock (a directory: mkdir is atomic), and
+# the marker is a directory too: only the precheck whose mkdir creates it starts the agent.
 gh_failed() {
-  local n
+  local n i=0
   mkdir -p "$STATE_DIR"
+  while ! mkdir "$LOCK" 2>/dev/null; do
+    i=$((i + 1))
+    # A lock older than this wait was left by a precheck that was killed: take it over.
+    if [ "$i" -ge 50 ]; then rm -rf "$LOCK"; i=0; fi
+    sleep 0.1
+  done
   n=$(cat "$FAILS" 2>/dev/null || true)
   case $n in '' | *[!0-9]*) n=0 ;; esac
   n=$((n + 1))
   echo "$n" >"$FAILS"
+  rmdir "$LOCK"
   echo "gh が落ちた（${n} 回続けて）: $1"
-  if [ -e "$WOKE" ]; then
+  if [ "$n" -lt "$WAKE_AFTER" ]; then
+    echo "${WAKE_AFTER} 回続けて落ちたらエージェントを起こす。今回は飛ばす"
+    exit 1
+  fi
+  if ! mkdir "$WOKE" 2>/dev/null; then
     echo "エージェントは起こし済み。gh が戻るまで起こさずに飛ばす"
     exit 1
   fi
-  if [ "$n" -ge "$WAKE_AFTER" ]; then
-    date '+%Y-%m-%d %H:%M:%S' >"$WOKE"
-    echo "gh が ${n} 回続けて落ちたので、エージェントを起こして原因を調べさせる（pick-issue.md 「When gh fails」）"
-    exit 0
-  fi
-  echo "${WAKE_AFTER} 回続けて落ちたらエージェントを起こす。今回は飛ばす"
-  exit 1
+  echo "gh が ${n} 回続けて落ちたので、エージェントを起こして原因を調べさせる（pick-issue.md 「When gh fails」）"
+  exit 0
 }
 
 # gh_count <var> <gh issue list args...>: sets var to the count gh prints, or calls gh_failed.
@@ -90,7 +99,7 @@ gh_count ideas --label idea --json number,labels \
   -q '[.[] | select(all(.labels[]; .name != "auto" and .name != "auto:blocked" and .name != "in-progress" and .name != "report" and .name != "needs-owner"))] | length'
 if [ -e "$FAILS" ] || [ -e "$WOKE" ]; then
   echo "gh が戻ったので、失敗の数を消す（$(cat "$FAILS" 2>/dev/null || echo 0) 回続けて落ちていた）"
-  rm -f "$FAILS" "$WOKE"
+  rm -rf "$FAILS" "$WOKE"
 fi
 
 if [ "$busy" -gt 0 ]; then echo "作業中の auto イシューがあるので飛ばす"; exit 1; fi

@@ -12,7 +12,7 @@
 #   work     one `auto` Issue to pick, nothing in progress
 #   busy     an `auto` Issue in progress
 # precheck.sh runs from a copy in a temporary directory, so its cleanup touches no real worktree or
-# branch, and its state goes to a temporary READING_ROOM_STATE_DIR. Written for macOS's bash 3.2.
+# branch, and its state goes to a temporary READING_ROOM_STATE_DIR. The last case runs five at once. Written for macOS's bash 3.2.
 set -euo pipefail
 
 script=.claude/automation/precheck.sh
@@ -96,6 +96,26 @@ run "reset"                                none 1 "gh が戻った" - no
 # A count file that is not a number starts from 0.
 echo "broken" >"$state/precheck-gh-failures"
 run "unreadable count file"                fail 1 "（1 回続けて）" 1 no
+
+# Prechecks that overlap: with two failures counted, five at once count to 7 and start the agent once.
+rm -rf "$state"/*
+echo 2 >"$state/precheck-gh-failures"
+echo fail >"$tmp/mode"
+for i in 1 2 3 4 5; do
+  (
+    code=0
+    PATH="$tmp/bin:$PATH" STUB_MODE_FILE="$tmp/mode" READING_ROOM_STATE_DIR="$state" \
+      GIT_CEILING_DIRECTORIES="$tmp" "$BASH" "$tmp/repo/.claude/automation/precheck.sh" >"$tmp/par$i" 2>&1 || code=$?
+    echo "$code" >"$tmp/par$i.code"
+  ) &
+done
+wait
+cases=$((cases + 1))
+started=$(cat "$tmp"/par?.code | grep -c '^0$' || true)
+out=$(cat "$tmp"/par?)
+[ "$started" = 1 ] || fail "overlapping prechecks: $started of 5 started the agent (want 1):"
+[ "$(cat "$state/precheck-gh-failures")" = 7 ] || fail "overlapping prechecks: count is $(cat "$state/precheck-gh-failures") (want 7):"
+[ ! -e "$state/precheck-gh-lock" ] || fail "overlapping prechecks: the lock was left behind:"
 
 if [ "$failures" -gt 0 ]; then
   echo "test-precheck: $failures of $cases cases failed" >&2
