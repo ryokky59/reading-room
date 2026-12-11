@@ -54,15 +54,24 @@ trap 'rm -f "$errf"' EXIT
 # gh_failed <reason>: counts one more failure in a row, then skips, or starts the agent once.
 # Prechecks can overlap, so the count is updated under a lock (a directory: mkdir is atomic), and
 # the marker is a directory too: only the precheck whose mkdir creates it starts the agent.
-# A precheck lives at most 60 seconds (Orca's precheck timeout), so a lock older than 2 minutes was
-# left by one that was killed; it is taken over by renaming it, which only one precheck can do.
+# A precheck lives at most 60 seconds (Orca's precheck timeout), so a lock whose holder wrote a
+# time more than 2 minutes ago inside it was left by one that was killed; it is taken over by
+# renaming it, which only one precheck can do.
 # Waiting more than 30 seconds for a live lock skips this run without counting.
 gh_failed() {
-  local n i=0
+  local n at i=0
   mkdir -p "$STATE_DIR"
   while ! mkdir "$LOCK" 2>/dev/null; do
-    if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +2 2>/dev/null)" ] &&
-      mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null; then
+    at=$(cat "$LOCK/at" 2>/dev/null || true)
+    case $at in
+      '' | *[!0-9]*)
+        # No time yet: a holder writes its own at once. If it was killed before that, this time
+        # makes its lock stale in 2 minutes.
+        [ -e "$LOCK/at" ] || date +%s >"$LOCK/at" 2>/dev/null || true
+        at=$(date +%s)
+        ;;
+    esac
+    if [ $(($(date +%s) - at)) -gt 120 ] && mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null; then
       rm -rf "$LOCK.stale.$$"
       continue
     fi
@@ -74,11 +83,12 @@ gh_failed() {
     fi
     sleep 0.1
   done
+  date +%s >"$LOCK/at"
   n=$(cat "$FAILS" 2>/dev/null || true)
   case $n in '' | *[!0-9]*) n=0 ;; esac
   n=$((n + 1))
   echo "$n" >"$FAILS"
-  rmdir "$LOCK"
+  rm -rf "$LOCK"
   echo "gh が落ちた（${n} 回続けて）: $1"
   if [ "$n" -lt "$WAKE_AFTER" ]; then
     echo "${WAKE_AFTER} 回続けて落ちたらエージェントを起こす。今回は飛ばす"
