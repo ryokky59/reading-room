@@ -54,13 +54,24 @@ trap 'rm -f "$errf"' EXIT
 # gh_failed <reason>: counts one more failure in a row, then skips, or starts the agent once.
 # Prechecks can overlap, so the count is updated under a lock (a directory: mkdir is atomic), and
 # the marker is a directory too: only the precheck whose mkdir creates it starts the agent.
+# A precheck lives at most 60 seconds (Orca's precheck timeout), so a lock older than 2 minutes was
+# left by one that was killed; it is taken over by renaming it, which only one precheck can do.
+# Waiting more than 30 seconds for a live lock skips this run without counting.
 gh_failed() {
   local n i=0
   mkdir -p "$STATE_DIR"
   while ! mkdir "$LOCK" 2>/dev/null; do
+    if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +2 2>/dev/null)" ] &&
+      mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null; then
+      rm -rf "$LOCK.stale.$$"
+      continue
+    fi
     i=$((i + 1))
-    # A lock older than this wait was left by a precheck that was killed: take it over.
-    if [ "$i" -ge 50 ]; then rm -rf "$LOCK"; i=0; fi
+    if [ "$i" -ge 300 ]; then
+      echo "gh が落ちた: $1"
+      echo "失敗の数のロック（$LOCK）が 30 秒取れないので、数えずに飛ばす"
+      exit 1
+    fi
     sleep 0.1
   done
   n=$(cat "$FAILS" 2>/dev/null || true)
