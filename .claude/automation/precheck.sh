@@ -4,6 +4,14 @@
 #   - an `auto` Issue is already `in-progress` (an earlier run is still working) → skip
 #   - no open `auto` Issue without `auto:blocked`, `in-progress` and `needs-owner`, and no open `idea` Issue
 #     without `auto` or `needs-owner` (step 1 labels or stops those) → skip
+#   - `gh` fails (or answers something that is not a count) → skip, saying so and how many times in a
+#     row. On the third failure in a row it starts the agent once instead, to find out why
+#     (pick-issue.md 「When gh fails」); it is not started again until `gh` works, which resets the
+#     count. On 12/10-12/11 a broken gh cache failed every run for three hours, and `set -e` skipped
+#     them all with no output, so nobody heard of it.
+#     The count lives outside the repository, in $READING_ROOM_STATE_DIR (default
+#     ~/.cache/reading-room): precheck-gh-failures holds the count, precheck-gh-woke marks that the
+#     agent was started. .github/scripts/test-precheck.sh tests this with a stub gh.
 set -euo pipefail
 REPO=ryokky59/reading-room
 ORCA=/Applications/Orca.app/Contents/Resources/bin/orca
@@ -35,13 +43,57 @@ cleanup() {
 }
 cleanup || echo "片付けに失敗した（判定は続ける）"
 
-busy=$(gh issue list --repo "$REPO" --state open --label auto --label in-progress --json number -q 'length')
-if [ "$busy" -gt 0 ]; then echo "作業中の auto イシューがあるので飛ばす"; exit 1; fi
+STATE_DIR=${READING_ROOM_STATE_DIR:-$HOME/.cache/reading-room}
+FAILS="$STATE_DIR/precheck-gh-failures"
+WOKE="$STATE_DIR/precheck-gh-woke"
+WAKE_AFTER=3
+errf=$(mktemp)
+trap 'rm -f "$errf"' EXIT
 
-ready=$(gh issue list --repo "$REPO" --state open --label auto --json number,labels \
-  -q '[.[] | select(all(.labels[]; .name != "auto:blocked" and .name != "in-progress" and .name != "needs-owner"))] | length')
-ideas=$(gh issue list --repo "$REPO" --state open --label idea --json number,labels \
-  -q '[.[] | select(all(.labels[]; .name != "auto" and .name != "auto:blocked" and .name != "in-progress" and .name != "report" and .name != "needs-owner"))] | length')
+# gh_failed <reason>: counts one more failure in a row, then skips, or starts the agent once.
+gh_failed() {
+  local n
+  mkdir -p "$STATE_DIR"
+  n=$(cat "$FAILS" 2>/dev/null || true)
+  case $n in '' | *[!0-9]*) n=0 ;; esac
+  n=$((n + 1))
+  echo "$n" >"$FAILS"
+  echo "gh が落ちた（${n} 回続けて）: $1"
+  if [ -e "$WOKE" ]; then
+    echo "エージェントは起こし済み。gh が戻るまで起こさずに飛ばす"
+    exit 1
+  fi
+  if [ "$n" -ge "$WAKE_AFTER" ]; then
+    date '+%Y-%m-%d %H:%M:%S' >"$WOKE"
+    echo "gh が ${n} 回続けて落ちたので、エージェントを起こして原因を調べさせる（pick-issue.md 「When gh fails」）"
+    exit 0
+  fi
+  echo "${WAKE_AFTER} 回続けて落ちたらエージェントを起こす。今回は飛ばす"
+  exit 1
+}
+
+# gh_count <var> <gh issue list args...>: sets var to the count gh prints, or calls gh_failed.
+gh_count() {
+  local var=$1 out
+  shift
+  if ! out=$(gh issue list --repo "$REPO" --state open "$@" 2>"$errf"); then
+    gh_failed "$(head -n 1 "$errf")"
+  fi
+  case $out in '' | *[!0-9]*) gh_failed "数でない答え: $(printf '%s' "$out" | head -n 1 | cut -c 1-80)" ;; esac
+  printf -v "$var" '%s' "$out"
+}
+
+gh_count busy --label auto --label in-progress --json number -q 'length'
+gh_count ready --label auto --json number,labels \
+  -q '[.[] | select(all(.labels[]; .name != "auto:blocked" and .name != "in-progress" and .name != "needs-owner"))] | length'
+gh_count ideas --label idea --json number,labels \
+  -q '[.[] | select(all(.labels[]; .name != "auto" and .name != "auto:blocked" and .name != "in-progress" and .name != "report" and .name != "needs-owner"))] | length'
+if [ -e "$FAILS" ] || [ -e "$WOKE" ]; then
+  echo "gh が戻ったので、失敗の数を消す（$(cat "$FAILS" 2>/dev/null || echo 0) 回続けて落ちていた）"
+  rm -f "$FAILS" "$WOKE"
+fi
+
+if [ "$busy" -gt 0 ]; then echo "作業中の auto イシューがあるので飛ばす"; exit 1; fi
 if [ "$ready" -eq 0 ] && [ "$ideas" -eq 0 ]; then echo "拾える auto のイシューも、まだ見ていない idea も無いので飛ばす"; exit 1; fi
 
 echo "拾える auto のイシューが ${ready} 件、まだ見ていない idea が ${ideas} 件ある"

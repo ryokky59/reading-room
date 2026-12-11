@@ -25,6 +25,9 @@ jobs:
       # check-codex-review.sh, which pick-issue.md runs before every merge, with a stub gh (the
       # runner's jq stands in for gh's --jq). Needs no node.
       - run: bash .github/scripts/test-check-codex-review.sh
+      # precheck.sh's count of gh failures in a row: skip, start the agent once on the third, reset
+      # when gh works again (stub gh). Needs no node.
+      - run: bash .github/scripts/test-precheck.sh
       - uses: actions/setup-node@v7
         with:
           node-version: 22

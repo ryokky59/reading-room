@@ -9,6 +9,13 @@ Orca starts this every 15 minutes in a fresh worktree from `origin/main`, only w
 - `auto:blocked`: stopped for the owner, for a reason in `CLAUDE.md` 「Decisions」. When they answer and remove it, the Issue is picked up again (their answer is in the comments).
 - `needs-owner`: a follow-up past the second on one target (step 6), waiting for the owner to say whether to go on. It is not picked even with `auto`, and never gets `auto` here; the owner removes `needs-owner` to go on.
 
+## When gh fails
+
+`precheck.sh` skips a run when `gh` fails and counts the failures in a row in `~/.cache/reading-room/precheck-gh-failures`; on the third it starts this run once (its output says 「エージェントを起こして原因を調べさせる」), and not again until `gh` works, which resets the count. So when that file holds 3 or more, or `gh` fails in step 1, this run is about `gh`, not an Issue:
+- Find why: the error message, `gh auth status`, `gh api rate_limit`, and whether `gh issue list --repo ryokky59/reading-room --label auto` works. On 12/10-12/11 it was gh's broken cache.
+- Fix what you can on this Mac without the owner (clearing gh's cache under `~/.cache/gh`, a stale lock), then check that `gh issue list` works and go on with step 1. A login (`gh auth login`), a token or GitHub itself being down is the owner's or nobody's to fix: do not try.
+- Either way, say in the closing lines of step 8 what failed, the error, what you did, and whether it works now; when it does not, what the owner should do. That is how the owner hears of it: a comment on an Issue needs `gh`. Leave the count file alone: the next precheck that reaches GitHub removes it.
+
 ## Steps
 
 1. **Pick**: from `gh issue list --repo ryokky59/reading-room --state open --label auto`, take the lowest-numbered one without `auto:blocked`, `in-progress` or `needs-owner`. Only one. Read its body and all comments. If none is left, look at the open `idea` Issues without `auto`, `auto:blocked`, `in-progress` or `needs-owner` (and not `report`), lowest number first: give each that has a recommended option `auto` and `ready` (`gh issue edit <n> --add-label auto --add-label ready`), and stop each that has none as in step 4 (adding `auto` with `auto:blocked`, so it is not read again every run). Then pick from `auto` again; if still none, go to step 8.
