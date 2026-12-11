@@ -15,7 +15,9 @@
 set -euo pipefail
 REPO=ryokky59/reading-room
 ORCA=/Applications/Orca.app/Contents/Resources/bin/orca
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# The checkout the cleanup below works on. The Orca bot runs a copy of this file read from main
+# with `gh api` (outside any checkout), and passes the checkout as PRECHECK_ROOT.
+ROOT="${PRECHECK_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 
 # Tidy up after earlier runs (a failure here does not stop the check). Agents close their own
 # worktree (pick-issue.md step 8); this catches what they missed:
