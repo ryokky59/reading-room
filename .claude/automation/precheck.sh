@@ -49,7 +49,8 @@ WOKE="$STATE_DIR/precheck-gh-woke"
 LOCK="$STATE_DIR/precheck-gh-lock"
 WAKE_AFTER=3
 errf=$(mktemp)
-trap 'rm -f "$errf"' EXIT
+# Keep the exit status: 0 would start the agent.
+trap 'st=$?; rm -f "$errf"; exit $st' EXIT
 
 # gh_failed <reason>: counts one more failure in a row, then skips, or starts the agent once.
 # Prechecks can overlap, so the count is updated under a lock, and only the precheck whose mkdir
@@ -58,26 +59,27 @@ trap 'rm -f "$errf"' EXIT
 # time in one step and fails when it exists, so no one reads a lock without its time or half of it.
 # A precheck lives at most 60 seconds (Orca's precheck timeout), so a lock taken more than 2 minutes
 # ago was left by one that was killed: it is taken over by renaming it, which only one precheck can
-# do; if the renamed lock turns out to be a fresh one (taken in between), it is put back.
-# Waiting more than 30 seconds for a live lock skips this run without counting.
+# do. If that rename caught a fresh lock taken in between, its holder's count may be lost; that
+# only delays the wake by a run, and the marker still lets one precheck start the agent.
+# Waiting more than 30 seconds (PRECHECK_LOCK_WAIT tenths of a second) for a live lock skips this
+# run without counting.
+# Write a variable before a full-width character as ${VAR}: bash 3.2 takes the character's first
+# byte as part of the name, and set -u then stops the script.
 gh_failed() {
-  local n at stale i=0
+  local n at stale i=0 wait=${PRECHECK_LOCK_WAIT:-300}
   mkdir -p "$STATE_DIR"
   while ! ln -s "$(date +%s)" "$LOCK" 2>/dev/null; do
     at=$(readlink "$LOCK" 2>/dev/null || true)
     case $at in '' | *[!0-9]*) at=$(date +%s) ;; esac
     stale="$LOCK.stale.$$"
     if [ $(($(date +%s) - at)) -gt 120 ] && mv "$LOCK" "$stale" 2>/dev/null; then
-      at=$(readlink "$stale" 2>/dev/null || true)
       rm -f "$stale"
-      case $at in '' | *[!0-9]*) at=0 ;; esac
-      [ $(($(date +%s) - at)) -gt 120 ] || ln -s "$at" "$LOCK" 2>/dev/null || true
       continue
     fi
     i=$((i + 1))
-    if [ "$i" -ge 300 ]; then
+    if [ "$i" -ge "$wait" ]; then
       echo "gh が落ちた: $1"
-      echo "失敗の数のロック（$LOCK）が 30 秒取れないので、数えずに飛ばす"
+      echo "失敗の数のロック（${LOCK}）が $((wait / 10)) 秒取れないので、数えずに飛ばす"
       exit 1
     fi
     sleep 0.1

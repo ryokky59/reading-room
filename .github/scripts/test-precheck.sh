@@ -146,6 +146,22 @@ ln -s $(($(date +%s) - 300)) "$state/precheck-gh-lock"
 run "a stale lock is taken over"           fail 1 "（1 回続けて）" 1 no
 [ ! -L "$state/precheck-gh-lock" ] || fail "a stale lock is taken over: a lock was left:"
 
+# A live lock held past the wait skips without counting and does not start the agent (in a UTF-8
+# locale: bash 3.2 once read the message's full-width bracket as part of a variable name, and set -u
+# stopped the script with exit 0).
+rm -rf "$state"/*
+echo 2 >"$state/precheck-gh-failures"
+ln -s "$(date +%s)" "$state/precheck-gh-lock"
+code=0
+out=$(LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 PRECHECK_LOCK_WAIT=5 PATH="$tmp/bin:$PATH" STUB_MODE_FILE="$tmp/mode" \
+  READING_ROOM_STATE_DIR="$state" GIT_CEILING_DIRECTORIES="$tmp" \
+  "$BASH" "$tmp/repo/.claude/automation/precheck.sh" 2>&1) || code=$?
+cases=$((cases + 1))
+[ "$code" = 1 ] && [[ "$out" == *"0 秒取れないので、数えずに飛ばす"* ]] ||
+  fail "a lock held past the wait: exit $code (want 1 and the give-up message):"
+[ "$(cat "$state/precheck-gh-failures")" = 2 ] && [ ! -e "$state/precheck-gh-woke" ] ||
+  fail "a lock held past the wait: it counted or marked the agent as started:"
+
 if [ "$failures" -gt 0 ]; then
   echo "test-precheck: $failures of $cases cases failed" >&2
   exit 1
