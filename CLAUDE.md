@@ -37,7 +37,7 @@ Stop and ask the owner (`auto:blocked`, with the options and what each would do)
 
 - there is no recommended option, or several options and none is marked as the one to take; or
 - the step cannot be undone: deleting or overwriting production data (a migration that drops a table or column, or rewrites or deletes rows; a delete from production outside a migration), deleting a feed's history, or anything else whose loss a revert does not bring back; or
-- it needs something only the owner can give: a secret's value, a login (`npx neonctl auth`), a paid plan.
+- it needs something only the owner can give or agree to: a secret's value, a login (`npx neonctl auth`), a paid plan, or a production setting (adding, changing or removing a Vercel Production environment variable or key, even one an agent can make, or starting to use a new external service or account). Only that step waits: code that works without it still merges, and the step gets its own Issue that waits for the owner's 「よい」 (`pick-issue.md` step 4).
 
 A new dependency, a change to AI cost, a schema migration that only adds, and a change to these process files are not reasons to stop by themselves: they follow the recommendation like anything else, and the PR says what they cost.
 
