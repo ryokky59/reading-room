@@ -1,6 +1,6 @@
 # Pick up one `auto` Issue (steps for the Orca automation)
 
-Orca starts this every 15 minutes in a fresh worktree from `origin/main`, only when `precheck.sh` passes. The owner is not there. Follow `CLAUDE.md`, except where this file says otherwise. Do not wait for the owner: where the Issue, a comment or an agent's report recommends an option, take it and carry on to the merge, as `CLAUDE.md` 「Decisions」 says. Stop for the owner only for the reasons there (no recommended option, a step that cannot be undone, something only the owner can give, a production setting). Write comments to the owner in Japanese.
+Orca starts this every 15 minutes in a fresh worktree from `origin/main`, only when `precheck.sh` passes. The owner is not there. Follow `CLAUDE.md`, except where this file says otherwise. Do not wait for the owner: where the Issue, a comment or an agent's report recommends an option, take it and carry on to the merge, as `CLAUDE.md` 「Decisions」 says. Stop for the owner only for the reasons there (no recommended option, a step that cannot be undone, something only the owner can give, a production setting). Write comments to the owner in Japanese, and start each comment you post yourself with 「（自動化）」: it goes out under the owner's GitHub account, and an agent took such a comment for the owner's answer (#283).
 
 ## Labels
 
