@@ -42,7 +42,7 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron
 - フィードは画面の「フィード」タブで管理する。初期セットは `drizzle/0002_seed_feeds.sql`。1回に取る件数 (`item_limit`) と対象日数 (`days`) は DB の列で持つ。
 - スキーマを変えたら `npx drizzle-kit generate` でマイグレーションを作り、`drizzle-kit migrate` で Neon に適用する。
 - モデルは環境変数で変えられる。読書メモと月の振り返りは `ANTHROPIC_MODEL`(既定 `claude-opus-5-5`)、記事との対話は `ANTHROPIC_CHAT_MODEL`(既定 `claude-sonnet-5-5`)、一覧の要約と日本語まとめは `ANTHROPIC_FAST_MODEL`(既定 `claude-haiku-5-5`)。
-- 今朝の 5 本: 毎時の cron が、その日(JST 6:00 で切り替わる)の分がまだなければ、直近 24 時間の未読から `ANTHROPIC_FAST_MODEL` で最大 5 本を選んで `picks` に保存し、ボードの先頭に出す(1 日 1 回。失敗した回は次の回にやり直す)。選べなかった日に手で作るには `curl -H "Authorization: Bearer $CRON_SECRET" "<URL>/api/cron?only=picks&day=YYYY-MM-DD"`(その日の行があれば何もせず、その行を返す)。
+- 今朝の 5 本: 毎時の cron が、その日(JST 6:00 で切り替わる)の分がまだなければ、直近 24 時間の未読から `ANTHROPIC_FAST_MODEL` で最大 5 本(同じサイトは 2 本まで。AI に良い順に 8 本まで選ばせ、サイトごとの上限はコードで守る。2 本までで 5 本に届かない日は、外したものを後ろに足す)を選んで `picks` に保存し、ボードの先頭に出す(1 日 1 回。失敗した回は次の回にやり直す)。選べなかった日に手で作るには `curl -H "Authorization: Bearer $CRON_SECRET" "<URL>/api/cron?only=picks&day=YYYY-MM-DD"`(その日の行があれば何もせず、その行を返す)。
 - 通知: 下の「通知」を参照。
 - 行動ログ: 下の「行動ログ」を参照。
 
