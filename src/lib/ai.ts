@@ -327,13 +327,16 @@ const PICKS_TIMEOUT_MS = Number(process.env.PICKS_TIMEOUT_MS) || 60_000;
 const escapeXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /**
- * Chooses up to five of `candidates` for the morning's 「今朝の 5 本」, each with a one-line reason.
- * `read` are articles the owner finished lately, as a hint of what they like. The ids that come
- * back are not checked here: lib/picks.ts keeps only the candidates' own.
+ * Chooses up to `ask` of `candidates` for the morning's 「今朝の 5 本」, best first, each with a
+ * one-line reason. More than the five shown are asked for so that lib/picks.ts can drop a site's
+ * third and still fill five. `read` are articles the owner finished lately, as a hint of what they
+ * like. The ids that come back are not checked here: lib/picks.ts keeps only the candidates' own.
  */
 export async function chooseMorningPicks(
   candidates: PickCandidate[],
   read: { title: string; source: string }[],
+  ask: number,
+  perSource: number,
 ): Promise<PickChoice[]> {
   const list = candidates
     .map(
@@ -384,9 +387,9 @@ ${list}
 ${done || "(まだありません)"}
 </read>
 
-ユーザーはテックやビジネスの記事を、主にスマホで読みます。候補の中から、今日読むとよい記事を最大 5 本選んでください。
-- 読み終えた記事から見える関心に近いものを中心に、同じ話題やサイトに偏りすぎないように。
-- picks: 読む順に並べる。id は候補の id、reason は「なぜ今日これか」を日本語 1 文(40 字前後)で。要約に書かれていないことは書かない。`,
+ユーザーはテックやビジネスの記事を、主にスマホで読みます。候補の中から、今日読むとよい記事を最大 ${ask} 本、よいものから順に選んでください。
+- 読み終えた記事から見える関心に近いものを中心に、同じ話題やサイトに偏りすぎないように。同じサイトは ${perSource} 本まで(<site> が同じもの)。
+- picks: よいものから(読む順に)並べる。id は候補の id、reason は「なぜ今日これか」を日本語 1 文(40 字前後)で。要約に書かれていないことは書かない。`,
       },
     ],
   }, { signal: AbortSignal.timeout(PICKS_TIMEOUT_MS) });

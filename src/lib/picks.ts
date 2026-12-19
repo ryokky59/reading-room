@@ -7,6 +7,10 @@ import { inboxQuery } from "./inbox";
 
 /** How many articles the morning picks hold at most. */
 export const PICKS = 5;
+/** How many of one site (`articles.source`) the picks hold, as long as others can fill five (#283). */
+const PER_SOURCE = 2;
+/** How many the AI is asked for, best first, so that a site's third can be dropped and five still kept. */
+const ASK = 8;
 // What the AI is shown: unread articles fetched in the last day, and what was read in the last month.
 const CANDIDATE_HOURS = 24;
 const CANDIDATE_LIMIT = 200;
@@ -79,17 +83,18 @@ export async function ensurePicks(day = pickDay()): Promise<SavedPick[]> {
       minutes: c.charCount > 0 ? readingMinutes(c.charCount) : null,
     })),
     read.map((r) => ({ title: r.titleJa ?? r.title, source: r.source })),
+    ASK,
+    PER_SOURCE,
   );
   // Only the candidates' own ids, each once, with a reason.
   const ids = new Set(candidates.map((c) => c.id));
   const seen = new Set<number>();
-  const kept = chosen
-    .filter((c) => {
-      if (!ids.has(c.id) || seen.has(c.id) || !c.reason) return false;
-      seen.add(c.id);
-      return true;
-    })
-    .slice(0, PICKS);
+  const usable = chosen.filter((c) => {
+    if (!ids.has(c.id) || seen.has(c.id) || !c.reason) return false;
+    seen.add(c.id);
+    return true;
+  });
+  const kept = capPerSource(usable, new Map(candidates.map((c) => [c.id, c.source])));
   if (kept.length === 0) return [];
   // Two runs can both find the day empty and choose while the other does. Every set has a position
   // 0 and (day, position) is unique, so the run that saves position 0 first claims the day, and the
@@ -114,6 +119,30 @@ export async function ensurePicks(day = pickDay()): Promise<SavedPick[]> {
       from claim cross join (values ${values}) as v(position, article_id, reason)`);
   }
   return savedPicks(day);
+}
+
+/**
+ * Up to PICKS of `chosen`, in their order, with at most PER_SOURCE of one site. The site is the
+ * candidate's own `source`, not anything the AI said. When that leaves fewer than PICKS, the ones
+ * passed over are added after, in their order: a day whose candidates are nearly all from one or
+ * two sites still gets five rather than two to four (#283, 案 A).
+ */
+function capPerSource<T extends { id: number }>(chosen: T[], sourceOf: Map<number, string>): T[] {
+  const kept: T[] = [];
+  const skipped: T[] = [];
+  const perSource = new Map<string, number>();
+  for (const c of chosen) {
+    if (kept.length === PICKS) break;
+    const source = sourceOf.get(c.id)!;
+    const n = perSource.get(source) ?? 0;
+    if (n < PER_SOURCE) {
+      kept.push(c);
+      perSource.set(source, n + 1);
+    } else {
+      skipped.push(c);
+    }
+  }
+  return [...kept, ...skipped].slice(0, PICKS);
 }
 
 export type PickRow = {

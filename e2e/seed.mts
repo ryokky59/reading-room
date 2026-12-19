@@ -965,9 +965,14 @@ const [picksFolder, candidateFolder] = await db
   .insert(schema.folders)
   .values(["E2E 今朝のフォルダ", "E2E ピック候補"].map((name, i) => ({ name, position: 230 + i })))
   .returning();
-const [picksFeed, candidateFeed] = await db
+const [picksFeed, candidateFeed, otherCandidateFeed, thirdCandidateFeed] = await db
   .insert(schema.feeds)
-  .values([feed("picks", "E2E 今朝のサイト", picksFolder.id), feed("pick-candidates", "E2E ピック候補のサイト", candidateFolder.id)])
+  .values([
+    feed("picks", "E2E 今朝のサイト", picksFolder.id),
+    feed("pick-candidates", "E2E ピック候補のサイト", candidateFolder.id),
+    feed("pick-candidates-other", "E2E ピック候補の別サイト", candidateFolder.id),
+    feed("pick-candidates-third", "E2E ピック候補の 3 つ目のサイト", candidateFolder.id),
+  ])
   .returning();
 const pickTitles = ["今朝の 1 本目", "今朝の 2 本目", "今朝の 3 本目", "今朝の 4 本目", "今朝の 5 本目"];
 const pickArticles = await db
@@ -992,14 +997,24 @@ await db.insert(schema.picks).values(
   ),
 );
 // What the morning's choice is made from (e2e/picks.spec.ts): unread, summarized and fetched within
-// the last day, and fetched 20 hours before the seed, so they stay so for the whole run.
-const candidateArticles = ["選ぶ候補 A", "選ぶ候補 B"].map((title, j) =>
+// the last day, and fetched 20 hours before the seed, so they stay so for the whole run. A, B and C
+// share a site, D and E share another, F has a third: enough for two of a site to fill five (#283).
+const candidateArticles = (
+  [
+    ["選ぶ候補 A", candidateFeed],
+    ["選ぶ候補 B", candidateFeed],
+    ["選ぶ候補 C", candidateFeed],
+    ["選ぶ候補 D", otherCandidateFeed],
+    ["選ぶ候補 E", otherCandidateFeed],
+    ["選ぶ候補 F", thirdCandidateFeed],
+  ] as const
+).map(([title, f], j) =>
   article(9600 + j, {
     title,
     titleJa: title,
     summary: `${title}の要約です。`,
-    source: candidateFeed.name,
-    feedId: candidateFeed.id,
+    source: f.name,
+    feedId: f.id,
     fetchedAt: new Date(now - 20 * 3600_000 - j * 60_000),
   }),
 );

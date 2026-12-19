@@ -383,6 +383,53 @@ test.describe("選ぶ(/api/cron)", () => {
     });
   });
 
+  // A, B and C are from 「E2E ピック候補のサイト」, D and E from 「E2E ピック候補の別サイト」, F from
+  // 「E2E ピック候補の 3 つ目のサイト」 (#283).
+  const inOrder = (letters: string) => (ids: Record<string, number>) =>
+    [...letters].map((l) => ({ id: ids[`選ぶ候補 ${l}`], reason: `${l} の理由` }));
+  const savedAs = (day: string, letters: string, ids: Record<string, number>) => ({
+    picks: [...letters].map((l, position) => ({ day, position, articleId: ids[`選ぶ候補 ${l}`], reason: `${l} の理由` })),
+  });
+
+  test("プロンプトで最大 8 本を良い順に頼み、同じサイトは 2 本までと伝える", async ({ page }) => {
+    answer(inOrder("AB"));
+    expect((await page.request.get(onlyPicks("2001-01-08"), { headers: auth })).status()).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("最大 8 本");
+    expect(calls[0]).toContain("同じサイトは 2 本まで");
+    for (const l of "ABCDEF") expect(calls[0]).toContain(`選ぶ候補 ${l}の要約です。`);
+  });
+
+  test("AI が同じサイトを 3 本以上返しても、同じサイトは上から 2 本までにして、5 本を残りから取る", async ({ page }) => {
+    answer(inOrder("ABCDEF"));
+    const day = "2001-01-09";
+    const res = await page.request.get(onlyPicks(day), { headers: auth });
+    expect(res.status()).toBe(200);
+    expect(calls).toHaveLength(1);
+    const ids = idsIn(calls[0]);
+    for (const l of "ABCDEF") expect(ids[`選ぶ候補 ${l}`]).toBeGreaterThan(0);
+    const expected = savedAs(day, "ABDEF", ids);
+    expect(await res.json()).toEqual(expected);
+
+    // The saved rows: read back without asking the AI again.
+    const again = await page.request.get(onlyPicks(day), { headers: auth });
+    expect(await again.json()).toEqual(expected);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("上限で 5 本に届かないときは、飛ばしたものを順に後ろに足す", async ({ page }) => {
+    answer(inOrder("ABCD"));
+    const day = "2001-01-10";
+    const res = await page.request.get(onlyPicks(day), { headers: auth });
+    expect(res.status()).toBe(200);
+    const expected = savedAs(day, "ABDC", idsIn(calls[0]));
+    expect(await res.json()).toEqual(expected);
+
+    const again = await page.request.get(onlyPicks(day), { headers: auth });
+    expect(await again.json()).toEqual(expected);
+    expect(calls).toHaveLength(1);
+  });
+
   test("CRON_SECRET がない・違うと 401", async ({ page }) => {
     for (const url of ["/api/cron", onlyPicks("2001-01-03")]) {
       expect((await page.request.get(url)).status()).toBe(401);
