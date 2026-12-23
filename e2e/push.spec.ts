@@ -49,8 +49,11 @@ async function runPush(page: Page, at: string, dry = true) {
   return res.json();
 }
 
-/** A browser's push subscription to the stub, with keys the test can decrypt with. */
-function subscription(status: number, name = `${status}-${randomBytes(6).toString("hex")}`) {
+/**
+ * A browser's push subscription to the stub, with keys the test can decrypt with. The stub answers
+ * its sends with `status`, or with "hold" only when the test releases each (release below).
+ */
+function subscription(status: number | "hold", name = `${status}-${randomBytes(6).toString("hex")}`) {
   const ecdh = createECDH("prime256v1");
   ecdh.generateKeys();
   const secret = randomBytes(16);
@@ -71,6 +74,12 @@ type Subscription = ReturnType<typeof subscription>;
 async function received(page: Page, sub: Subscription) {
   const res = await page.request.get(`http://127.0.0.1:${STUB_PORT}/push/received/${sub.name}`);
   return (await res.json()) as { headers: Record<string, string>; body: string }[];
+}
+
+/** Answers the `i`-th send (from 0) to a "hold" subscription with `status`. */
+async function release(page: Page, sub: Subscription, i: number, status: number) {
+  const res = await page.request.post(`http://127.0.0.1:${STUB_PORT}/push/release/${sub.name}/${i}/${status}`);
+  expect(res.status()).toBe(204);
 }
 
 const hmac = (key: Buffer, ...data: Buffer[]) => {
@@ -478,6 +487,24 @@ test.describe("鍵あり", () => {
     );
     // Each slot's lasts until 24:00 of the day: from 9:00 15 hours, from 21:00 3.
     expect(got.map((m) => Number(m.headers.ttl))).toEqual([15, 12, 9, 6, 3].map((h) => h * 3600));
+  });
+
+  test("前の回の送信が終わる前に次の回が送り終え、その後で前の回が失敗しても、次の回をもう一度は送らない", async ({ page }) => {
+    const sub = subscription("hold");
+    await save(page, sub);
+    // Slot 1's send waits at the push service while slot 2's run claims the row and sends.
+    const first = runPush(page, jst(today(), "09:30"), false);
+    await expect.poll(async () => (await received(page, sub)).length).toBe(1);
+    const second = runPush(page, jst(today(), "12:30"), false);
+    await expect.poll(async () => (await received(page, sub)).length).toBe(2);
+    await release(page, sub, 1, 201);
+    expect(await second).toMatchObject({ slot: 2, targets: 1, sent: 1, failed: 0 });
+    await release(page, sub, 0, 500);
+    expect(await first).toMatchObject({ slot: 1, targets: 1, sent: 0, failed: 1 });
+    // Slot 1's failure leaves slot 2's claim as it was.
+    expect(await runPush(page, jst(today(), "13:30"), false)).toEqual({ day: today(), slot: 2, skipped: "already-sent", targets: 0 });
+    const got = await received(page, sub);
+    expect(got.map((m) => decrypt(sub, m.body).title)).toEqual([titleOf(1), titleOf(2)]);
   });
 
   test("12 時の回を逃して 15 時に呼ぶと 3 本目だけを送る", async ({ page }) => {

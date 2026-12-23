@@ -259,11 +259,19 @@ export async function sendMorningPush({ at = new Date(), dry = false }: { at?: D
     }
     if (status !== null) console.error("push failed", sub.id, `status ${status}`);
     run.failed++;
-    // Not sent: the next run tries again, if it is still in this slot.
+    // Not sent: the next run tries again, if it is still in this slot. Only while the row still
+    // holds this run's claim: a later slot's run may have claimed and sent it meanwhile (this
+    // send can take up to SEND_TIMEOUT_MS), and putting the row back would send that one again.
     await db
       .update(pushSubscriptions)
       .set({ lastSentDay: sub.lastSentDay, lastSentSlot: sub.lastSentSlot })
-      .where(eq(pushSubscriptions.id, sub.id));
+      .where(
+        and(
+          eq(pushSubscriptions.id, sub.id),
+          eq(pushSubscriptions.lastSentDay, day),
+          eq(pushSubscriptions.lastSentSlot, slot),
+        ),
+      );
   }
   return run;
 }
