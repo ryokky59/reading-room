@@ -996,6 +996,12 @@ await db.insert(schema.picks).values(
     pickArticles.map((a, position) => ({ day, position, articleId: a.id, reason: `${pickTitles[position]}を選んだ理由です。` })),
   ),
 );
+// A past day of only three picks (e2e/push.spec.ts): its notifications end with the third (#286).
+await db.insert(schema.picks).values(
+  pickArticles
+    .slice(0, 3)
+    .map((a, position) => ({ day: "2000-06-02", position, articleId: a.id, reason: `${pickTitles[position]}を選んだ理由です。` })),
+);
 // What the morning's choice is made from (e2e/picks.spec.ts): unread, summarized and fetched within
 // the last day, and fetched 20 hours before the seed, so they stay so for the whole run. A, B and C
 // share a site, D and E share another, F has a third: enough for two of a site to fill five (#283).

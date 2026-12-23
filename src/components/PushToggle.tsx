@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-// 「通知」 on /feeds: turns the morning's 「今朝の N 本」 notification (lib/push.ts) on and off for this
+// 「通知」 on /feeds: turns the morning's 「今朝の N 本」 notifications (lib/push.ts) on and off for this
 // browser. What it shows follows the browser: on while it holds a push subscription made with the
 // server's key. One made with another key (the keys were replaced, README 「通知」) is "stale": the
 // push service refuses it, so it shows off and asks to be turned on again.
@@ -166,7 +166,7 @@ export function PushToggle({ publicKey }: { publicKey: string | null }) {
         </p>
       )}
       <p className="text-xs text-muted">
-        {note ?? "その日まだアプリを開いていなければ、12 時から 22 時のあいだに 1 日 1 回届きます。"}
+        {note ?? "9 時・12 時・15 時・18 時・21 時ごろに 1 本ずつ、1 日 5 回届きます。すでに開いた記事の回は届きません。"}
       </p>
     </section>
   );

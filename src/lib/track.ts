@@ -141,7 +141,14 @@ export function noteScreen(screen: Screen | null, articleId: number | null, list
   if (articleId === null) view = null;
   else if (view?.articleId !== articleId) {
     view = { articleId, viewId: randomId() };
-    track("open", { screen: "article", articleId, source: marked ?? sourceFrom(lastScreen, lastList) });
+    // A program's open is marked as its visits are, so the notifications (lib/push.ts) do not take
+    // it for the owner's; a person's keeps no props.
+    track("open", {
+      screen: "article",
+      articleId,
+      source: marked ?? sourceFrom(lastScreen, lastList),
+      ...(isAutomated() && { props: { automated: true } }),
+    });
   }
   if (screen) {
     lastScreen = screen;
