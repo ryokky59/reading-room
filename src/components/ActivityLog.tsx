@@ -18,11 +18,13 @@ export function ActivityLog() {
   const screen = screenOf(pathname, params);
   const list = listScreenOf(params);
   const articleId = articleIdOf(pathname);
-  // Before noteScreen, so a page loaded on an article sends `visit` before its `open`.
+  // Before noteScreen, so a page loaded on an article sends `visit` before its `open`, and a load
+  // from the notification (`from=push`) marks that `open` as `push`.
   useEffect(() => watchVisits(), []);
   useEffect(() => noteScreen(screen, articleId, list), [screen, articleId, list]);
-  // `from` (`from=push` from the morning's notification) is said once, by the load's visit above;
-  // the URL then drops it, so a reload or a shared URL does not say it again.
+  // `from` (`from=push` from the morning's notification) is said once, by the load's visit above
+  // (and its article's open); the URL then drops it, so a reload or a shared URL does not say it
+  // again.
   const from = params.get("from");
   useEffect(() => {
     if (from === null) return;

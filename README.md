@@ -52,7 +52,7 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron
 
 - **オン・オフ**: 「フィード」タブの「通知」で端末ごとに切り替える。オンにすると通知の許可を求め、ブラウザの購読(PushSubscription)を `POST /api/push` で `push_subscriptions` に保存する。オフにすると `DELETE /api/push` でその行を消し、購読も解く。iPhone ではホーム画面に追加したアプリ(iOS 16.4 以上)でだけ使える。
 - **送る時**: JST の 9・12・15・18・21 時台の 5 回で、1 回目に 1 本目、2 回目に 2 本目と、`picks.position` の順に 1 本ずつ送る。回の時間は、その回の時刻から次の回の時刻の前まで(9:00〜11:59、12:00〜14:59、15:00〜17:59、18:00〜20:59、21:00〜22:59)。毎時の cron(`/api/cron`)が、今朝の 5 本を選んだ後、フィードの取得の前に、今の回について次のすべてを満たす時に送る(Hobby の cron は時刻がずれるので、回の時間の中の最初の cron で送る)。その購読にその日(JST 6:00 で切り替わる)のこの回をまだ送っていない(`last_sent_day` と、その日の何回目まで送ったかの `last_sent_slot`)・その日の picks にこの回の分がある(5 本より少ない日は、ある分の回だけ)・この回の記事をその日の 6:00 から本番で人が開いていない(`type = 'open'` で `props->>'automated' IS NULL`。判定は `src/lib/push.ts` の `openedOn`。サーバーが行動ログを書くのと同じ `env` の行だけを見るので、本番では `env = 'production'`)。アプリを開いた日も残りの回を送る。回を丸ごと逃した時(その回の時間に cron が来なかった、記事がもう開かれていた)は、その回は送らず、後の回でまとめて送らない。
-- **中身**: 題は「今朝の N 本（n/N）」(N はその日の本数、n は何本目)、本文はその記事の題名(日本語の題があればそれ)。押すと `/articles/<id>?from=push` が開く(下の「行動ログ」の `visit` に `from: "push"` が付く)。`tag` は日付と何本目か(`picks-<日付>-<n>`)で、前の回の通知を次の回が消さない。TTL は送った日の 24:00(JST)までで、日をまたいで届かない。
+- **中身**: 題は「今朝の N 本（n/N）」(N はその日の本数、n は何本目)、本文はその記事の題名(日本語の題があればそれ)。押すと `/articles/<id>?from=push` が開く(下の「行動ログ」の `visit` に `from: "push"` が付き、その記事の `open` は `source` が `push` になる。#288 の本番デプロイより前の `open` は `direct`)。`tag` は日付と何本目か(`picks-<日付>-<n>`)で、前の回の通知を次の回が消さない。TTL は送った日の 24:00(JST)までで、日をまたいで届かない。
 - **失敗**: プッシュサービスが 404/410 を返した購読(端末が購読をやめた)は `failed_at` を入れて以後送らない(行は消さない。オンにし直すと戻る)。それ以外の失敗は 403/401 も含めてログに出し、`failed_at` は入れず、同じ回の時間の中なら次の cron でやり直す(回の時間を過ぎたら、その回の分は送らず次の回へ進む)。403 は鍵の違う購読(下の「鍵」の 4)にも、サーバーの署名の誤り(`VAPID_SUBJECT`・鍵の形式・時計のずれ)にも返るので、後者を直せば次の回から届くようにしている(#276)。通知の処理が失敗しても cron は取得を続ける。
 - **確かめる**: `curl -H "Authorization: Bearer $CRON_SECRET" "<URL>/api/cron?only=push&dry=1"` が、送る先の数(`targets`)・題・本文、何回目か(`slot`)、送らない時はその理由(`skipped`: `no-keys` / `outside-hours` / `no-subscriptions` / `already-sent`(この回は送った) / `no-picks`(その日の picks が無い) / `no-more-picks`(この回の分が無い) / `opened`(この回の記事を人がもう開いた))を返す。`at=<ISO 時刻>` で時刻を変えられる。`dry=1` を外すと本当に送る。
 - **鍵**: VAPID の鍵の組を `VAPID_PUBLIC_KEY`、`VAPID_PRIVATE_KEY`、`VAPID_SUBJECT`(`mailto:` か本番の URL)から読む。どれかが無ければ送らず、「通知」に「サーバーに通知の鍵がありません」と出てオンにできない(`POST /api/push` も 503)。公開鍵はサーバーから画面に渡すので(`NEXT_PUBLIC_` ではない)、ビルドし直さずに入れ替えられる。入れ方(秘密鍵は画面・ログ・コメントに出さない):
@@ -92,6 +92,7 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron
 | --- | --- |
 | `board` | ボードの行から |
 | `picks` | ボードの先頭の「今朝の N 本」の行から(ピックの行から開いたものは `board` ではなく `picks`) |
+| `push` | 通知を押して開いた記事(`/articles/<id>?from=push` を読み込んだ時の最初の `open`。#288 から。それより前は `direct`、下の `visit` の説明) |
 | `list` | フィード一覧のカードから(PC で記事の横の一覧から選んだ場合も) |
 | `timeline` | 時系列のカードから(PC で記事の横の時系列から選んだ場合も) |
 | `next` | 読了・スキップの後に自動で開いた次の記事(自分で選んだ記事ではない) |
@@ -99,13 +100,13 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron
 | `read` | 読了一覧から |
 | `direct` | URL を直接開いた、再読み込み |
 
-`next`・`key`・`picks` 以外は直前の画面で決まる。ブラウザの戻る・進むで記事に入った場合も同じで、別の記事からなら `list`(その記事の URL が時系列のもの、`v=t` なら `timeline`)になる。「URL を追加」から開いた記事は `board` か `list` になる(`articles.feed_id IS NULL` で見分ける)。
+`next`・`key`・`picks`・`push` 以外は直前の画面で決まる。ブラウザの戻る・進むで記事に入った場合も同じで、別の記事からなら `list`(その記事の URL が時系列のもの、`v=t` なら `timeline`)になる。「URL を追加」から開いた記事は `board` か `list` になる(`articles.feed_id IS NULL` で見分ける)。`push` が付くのは通知で読み込んだその記事の最初の `open` だけで、その後の再読み込みは `direct`、そこからアプリの中で開いた記事は通知を経ない時と同じ値になる。通知がボードを開いた時(`/?from=push`、読めない記事の通知)は、そこから開いた記事に `push` は付かない。
 
 `leave` は記事を離れた時(別の記事へ、一覧へ、読了・スキップ、ブラウザの戻る)と、タブが隠れた時(`visibilitychange`)、ページが閉じられる時(`pagehide`)に、その閲覧の `open` と同じ `view_id` で送る。値は開いてからの累積なので、**同じ `view_id` の `leave` が何行かあれば最後の行を使う(`created_at` が最も新しい行。ほぼ同時に届いた行は `dwell_ms` が大きい方)**。iPhone でアプリを終了した時などは届かないことがあり、その閲覧は `open` だけが残る。
 
 `visit` はアプリを開いたことの記録で、記事を開かなくても残る(開かなかった日と、開いたが記事を選ばなかった日を分けるため)。画面は問わず、ボード・一覧・時系列・記事・読了一覧・フィードのどこでも送る。`article_id` と `view_id` は付けない(記事の画面でも null。訪問は閲覧ではない)。送るのは次の 2 つで、`props` の `via` で分かれる。
 
-- `via: "load"`: ページを読み込んだ時に 1 回(ハイドレーションの後)。`nav` に読み込み方(`navigate` / `reload` / `back_forward`、取れなければ無い)。再読み込みを除くなら `nav = 'reload'` の行を外す。通知(上の「通知」)から開いた時は `from: "push"` が付く(#274 から)。その後 URL から `from` を消すので、再読み込みしても `from` の付いた `visit` は増えない。#286 からは通知が記事を直接開くので、通知から開いた記事は、`from: "push"` の `visit` と、同じ `session_id` でその直後の `open`(`source=direct`)になる。それより前の通知(ボードが開いた)の効き目は、`props->>'from' = 'push'` の `visit` の数と、その日の `source = 'picks'` の `open` で数える。記事の URL を直接開いた時は、この `visit` と `open`(`source=direct`)の両方が残る。アプリの中で画面を移っても(一覧・記事・時系列の切り替え、ブラウザの戻る・進む)増えない。
+- `via: "load"`: ページを読み込んだ時に 1 回(ハイドレーションの後)。`nav` に読み込み方(`navigate` / `reload` / `back_forward`、取れなければ無い)。再読み込みを除くなら `nav = 'reload'` の行を外す。通知(上の「通知」)から開いた時は `from: "push"` が付く(#274 から)。その後 URL から `from` を消すので、再読み込みしても `from` の付いた `visit` は増えない。#286 からは通知が記事を直接開き、#288 からはその記事の `open` が `source=push` になる(上の表)。#286 の本番デプロイ(12/24)から #288 の本番デプロイまでの間に通知から開いた記事の `open` は `source=direct` のままなので、同じ `session_id` の直前の `from: "push"` の `visit` で見分ける(デプロイの時刻は Vercel のデプロイ一覧から)。#286 より前の通知(ボードが開いた)の効き目は、`props->>'from' = 'push'` の `visit` の数と、その日の `source = 'picks'` の `open` で数える。記事の URL を直接開いた時は、この `visit` と `open`(`source=direct`)の両方が残る。アプリの中で画面を移っても(一覧・記事・時系列の切り替え、ブラウザの戻る・進む)増えない。
 - `via: "return"`: タブが 30 分以上隠れてから、また見えた時(ブラウザの戻るキャッシュから戻った時も同じ)。`away_ms` に隠れていた時間(ミリ秒、`Date.now()` の差)。30 分未満で戻った時は残らないので、もっと長い区切りで数えたい時は `away_ms` で絞る(短くはできない)。30 分は `src/lib/track.ts` の `RETURN_AFTER_MS`。
 
 自動操作のブラウザ(本番デプロイ直後の Vercel の自動の読み込み、E2E の Playwright など。`navigator.webdriver` が true か、UA に `HeadlessChrome` を含む)からの `visit` には、`load` にも `return` にも `props.automated: true` が付く(#286 からは `open` にも)。人が開いた `visit` には `automated` のキー自体が無い(人の `open` は `props` が null のまま)。アプリを開いた回数を数える時は `props->>'automated' IS NULL` で除く(行は消さずに残しているので、判定が誤っていても数え直せる)。この印が付くのは #269 の本番デプロイから。それより前(12/2〜12/4)の自動の `visit` は印が無く、「`device` が `pc`・`vw` 1280・`vh` 800・`standalone` false・`props->>'nav' = 'navigate'`・本番デプロイの成功から 5 秒以内」で見分ける(デプロイの時刻は Vercel のデプロイ一覧から)。

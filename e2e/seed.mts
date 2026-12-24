@@ -1026,6 +1026,24 @@ const candidateArticles = (
 );
 await db.insert(schema.articles).values(candidateArticles);
 
+// A Board row opened after the notification's fallback loaded the Board (`/?from=push`,
+// e2e/push.spec.ts): its open is `board`, not `push`. No other test opens it.
+const [afterPushFolder] = await db.insert(schema.folders).values({ name: "E2E 通知の後のボード", position: 240 }).returning();
+const [afterPushFeed] = await db
+  .insert(schema.feeds)
+  .values(feed("after-push", "E2E 通知の後の列", afterPushFolder.id))
+  .returning();
+const afterPushArticles = [
+  article(9700, {
+    title: "E2E 通知の後の列 1",
+    titleJa: "E2E 通知の後の列 1",
+    source: afterPushFeed.name,
+    feedId: afterPushFeed.id,
+    fetchedAt: old(9700),
+  }),
+];
+await db.insert(schema.articles).values(afterPushArticles);
+
 console.log(
-  `seeded ${pickArticles.length + candidateArticles.length + inserted.length + 1 + filterArticles.length + paneArticles.length + scrollArticles.length + pauseArticles.length + pastArticles.length + sameTimeArticles.length + switchArticles.length + pressArticles.length + leaveArticles.length + seenArticles.length + undoSeenArticles.length + freshArticles.length + boardArticles.length + activityArticles.length + readingArticles.length + actionArticles.length + skimArticles.length + sheetArticles.length + unlistedArticles.length + timelineArticles.length} articles into ${dir}`,
+  `seeded ${pickArticles.length + candidateArticles.length + afterPushArticles.length + inserted.length + 1 + filterArticles.length + paneArticles.length + scrollArticles.length + pauseArticles.length + pastArticles.length + sameTimeArticles.length + switchArticles.length + pressArticles.length + leaveArticles.length + seenArticles.length + undoSeenArticles.length + freshArticles.length + boardArticles.length + activityArticles.length + readingArticles.length + actionArticles.length + skimArticles.length + sheetArticles.length + unlistedArticles.length + timelineArticles.length} articles into ${dir}`,
 );

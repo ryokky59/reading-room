@@ -403,6 +403,29 @@ test.describe("人のブラウザ (webdriver false・普通の Chrome の UA)", 
     expect(await page.evaluate(() => [navigator.webdriver, navigator.userAgent])).toEqual([false, CHROME]);
     expect((await visit).props).toEqual({ via: "load", nav: "navigate" });
   });
+
+  test("読了一覧から開いた open (source=read) と、同じ記事を ?from=push で読み込んだ open (source=push) の props に automated が無い", async ({
+    page,
+  }) => {
+    // Read already: opening it, from 読了 or by its URL, leaves it read (as the other tests here).
+    const folder = "E2E 記録 ボード";
+    await asPerson(page);
+    await page.goto("/read");
+    let open = nextOpen(page);
+    await page.getByRole("link", { name: new RegExp(`${folder} 4`) }).click();
+    await expect(heading(page)).toHaveText(`${folder} 4`);
+    const id = openId(page);
+    const fromRead = await open;
+    expect(fromRead).toMatchObject({ source: "read", articleId: id });
+    expect(fromRead.props ?? null).toBeNull();
+
+    open = nextOpen(page);
+    await page.goto(`/articles/${id}?from=push`);
+    const fromPush = await open;
+    expect(fromPush).toMatchObject({ source: "push", articleId: id });
+    expect(fromPush.props ?? null).toBeNull();
+    await expect(heading(page)).toHaveText(`${folder} 4`);
+  });
 });
 
 test.describe("UA だけ HeadlessChrome のブラウザ (webdriver false)", () => {
@@ -440,6 +463,7 @@ test.describe("/api/activity", () => {
     expect((await post(page, { ...valid, articleId: undefined, source: null, viewId: undefined })).status()).toBe(204);
     expect((await post(page, { ...valid, articleId: 999_999 })).status()).toBe(204);
     expect((await post(page, { ...valid, source: "picks" })).status()).toBe(204);
+    expect((await post(page, { ...valid, source: "push" })).status()).toBe(204);
     expect((await post(page, { ...valid, scrollPct: 100, dwellMs: 0, props: { via: "key" } })).status()).toBe(204);
     const visit = { ...valid, type: "visit", screen: "board", articleId: null, source: null, viewId: null };
     expect((await post(page, { ...visit, props: { via: "load", nav: "reload" } })).status()).toBe(204);
