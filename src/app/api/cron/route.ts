@@ -9,9 +9,9 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /**
  * Called every hour by Vercel Cron (see vercel.json), which sends CRON_SECRET as a bearer token.
  * Each run first makes sure the morning picks of the day are chosen (lib/picks.ts), then sends
- * the day's notification of them if it is due (lib/push.ts), then fetches the feeds. Both go
- * first so that a run that fetches until maxDuration still does them; a failure in either is
- * logged and the run goes on.
+ * the notification of one of them if one is due in this hour (lib/push.ts), then fetches the
+ * feeds. Both go first so that a run that fetches until maxDuration still does them; a failure in
+ * either is logged and the run goes on.
  *
  * `?only=picks` runs just the picks and answers with them, for tests and for choosing a day again
  * by hand; `day=YYYY-MM-DD` chooses for that day instead of the current one. It sends nothing.

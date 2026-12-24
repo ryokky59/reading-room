@@ -133,7 +133,7 @@ export const picks = pgTable(
   (t) => [unique("picks_day_position_unique").on(t.day, t.position)],
 );
 
-// Where the morning's 「今朝の N 本」 notification goes (lib/push.ts): one row per browser that turned
+// Where the morning's 「今朝の N 本」 notifications go (lib/push.ts): one row per browser that turned
 // it on in 「通知」 on /feeds, as PushSubscription.toJSON() gives it. A row is deleted only when the
 // owner turns it off there; one the push service says is gone (404/410) keeps its row with
 // `failed_at` set and is not sent to again.
@@ -143,8 +143,11 @@ export const pushSubscriptions = pgTable("push_subscriptions", {
   p256dh: text("p256dh").notNull(),
   auth: text("auth").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  // The pick day (pickDay in lib/format.ts) of the last notification sent; one a day at most.
+  // The pick day (pickDay in lib/format.ts) of the last notification sent, and which of that day's
+  // notifications it was (1-5, the `n` of 「（n/5）」). A row with a day and no slot was sent the day's
+  // one notification by the code before #286, which counts as none of the day's slots.
   lastSentDay: text("last_sent_day"),
+  lastSentSlot: integer("last_sent_slot"),
   failedAt: timestamp("failed_at", { withTimezone: true }),
 });
 

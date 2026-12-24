@@ -6,8 +6,10 @@
 //   redirect; GET /favicons/redirected/count tells how many requests reached where it points.
 // - Push services (e2e/push.spec.ts): `POST /push/<status>/<name>` answers with that status and
 //   keeps the request; `GET /push/received/<name>` gives the ones kept for <name>, oldest first,
-//   with the headers and the body in base64.
-import { createServer } from "node:http";
+//   with the headers and the body in base64. `POST /push/hold/<name>` keeps the request too but
+//   holds its answer until `POST /push/release/<name>/<i>/<status>` answers the i-th (from 0) with
+//   that status, so a test can choose the order sends end in.
+import { createServer, type ServerResponse } from "node:http";
 
 const port = Number(process.env.E2E_STUB_PORT);
 if (!port) throw new Error("E2E_STUB_PORT is required");
@@ -23,17 +25,32 @@ let redirected = 0;
 
 type Pushed = { headers: Record<string, string | string[] | undefined>; body: string };
 const pushed = new Map<string, Pushed[]>();
+/** The held answers of `/push/hold/<name>`, by name, in the order the requests came. */
+const held = new Map<string, ServerResponse[]>();
 
 createServer((req, res) => {
-  const push = /^\/push\/(\d{3})\/([\w-]+)$/.exec(req.url ?? "");
+  const push = /^\/push\/(\d{3}|hold)\/([\w-]+)$/.exec(req.url ?? "");
   if (req.method === "POST" && push) {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
       const [, status, name] = push;
       pushed.set(name, [...(pushed.get(name) ?? []), { headers: req.headers, body: Buffer.concat(chunks).toString("base64") }]);
-      res.writeHead(Number(status)).end();
+      if (status === "hold") held.set(name, [...(held.get(name) ?? []), res]);
+      else res.writeHead(Number(status)).end();
     });
+    return;
+  }
+  const release = /^\/push\/release\/([\w-]+)\/(\d+)\/(\d{3})$/.exec(req.url ?? "");
+  if (req.method === "POST" && release) {
+    const [, name, i, status] = release;
+    const answer = held.get(name)?.[Number(i)];
+    if (!answer || answer.headersSent) {
+      res.writeHead(404).end();
+      return;
+    }
+    answer.writeHead(Number(status)).end();
+    res.writeHead(204).end();
     return;
   }
   const received = /^\/push\/received\/([\w-]+)$/.exec(req.url ?? "");

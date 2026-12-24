@@ -2,7 +2,8 @@
 // - Pages: network first; the last good copy is kept so opened articles read offline.
 // - Build assets (/_next/static): cache first, they are content-hashed.
 // - API calls, server actions and anything non-GET: always network.
-// - Push: the morning's 「今朝の N 本」 notification (src/lib/push.ts); pressing it opens the Board.
+// - Push: the morning's 「今朝の N 本」 notifications, one article each (src/lib/push.ts); pressing one
+//   opens its article.
 
 const VERSION = "v1";
 const SHELL = `shell-${VERSION}`;
@@ -72,8 +73,9 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
-// The payload is the JSON src/lib/push.ts sends: title, body, url and tag (the day, so that a
-// notification replaces the one before rather than piling up).
+// The payload is the JSON src/lib/push.ts sends: title, body, url (the article's) and tag (the day
+// and which of its notifications, so that each stays on screen and a repeat of one replaces it).
+// The defaults are for a payload that cannot be read: the Board, which has the picks at its top.
 self.addEventListener("push", (event) => {
   let data = {};
   try {
