@@ -1,6 +1,6 @@
 # Morning report (steps for the Orca automation)
 
-Orca starts this at 6:00 every morning in a fresh worktree from `origin/main`. The owner is not there; they read the result on their phone over the morning. They pick what to read from the app's own 「今朝の 5 本」 at the top of the Board, so the point is that a problem with those five (or with how the app is used) reaches them in a line or as a proposal instead of going unnoticed.
+Orca starts this at 6:00 every morning in a fresh worktree from `origin/main`. The owner is not there; they read the result on their phone over the morning. They read the app's own 「今朝の 5 本」, from the top of the Board and from the notifications that bring them one at a time through the day (README 「通知」), so the point is that a problem with those five (or with how the app is used) reaches them in a line or as a proposal instead of going unnoticed.
 
 This run only reads: the code, the Issues and the production data. It changes no file and opens no PR. Follow `CLAUDE.md`. Write to the owner in Japanese.
 
@@ -17,15 +17,15 @@ This run only reads: the code, the Issues and the production data. It changes no
    - **読まれ方**: yesterday and the last seven days. How much came in, how much was opened and read, and what the owner did since the last report (a feed stopped or added, a pile marked 既読). From the activity log, when it has rows for the period: on which device and at what time of day they read, and for how long.
    - **アプリの今朝の 5 本の点検**: check the five the app chose (`picks`, README 「今朝の 5 本」); do not choose articles of its own. The app's cron saves the day's rows at 6:00 JST (`pickDay` in `src/lib/format.ts`), the same time this run starts, so today's rows may not exist yet: look at today's rows if there are any, otherwise yesterday's, and say which day they are.
      - Look for: `char_count = 0` (no body was fetched); a very short body (a paywall or login wall is suspected; the curator sets the threshold from the `char_count` of existing articles and calls it an estimate); the same story twice (another site's version or a translation of the same article, judged from `title_ja` and `source`); and a lean in `source` or `lang` (`"ja"` / `"other"`), for example 3 of the 5 from HN, or 4 of the 5 not in Japanese.
-     - Add one number: how many of yesterday's five were opened from the picks row (`events` with `type = 'open'`, `source = 'picks'`, `env = 'production'`). Yesterday is the pick day before today's, counted from this run's date in JST, whichever day's rows were checked: when today's rows are missing, the rows checked and the day counted are the same day, yesterday.
+     - Add these numbers for yesterday's picks: how many there were (`picks`; some days have fewer than five); how many of them a person opened in production during that pick day, from anywhere (`opened`; `props->>'automated' is null` leaves out programs, as `openedOn` in `src/lib/push.ts` does); and, by each article's first open, from where: the picks row (`from_row`, `source = 'picks'`), a notification (`from_push`, `source = 'push'`) or elsewhere (`other`). Each article counts in one of the three, so they add up to `opened`. Yesterday is the pick day before today's, counted from this run's date in JST, whichever day's rows were checked: when today's rows are missing, the rows checked and the day counted are the same day, yesterday. A notification's open was `direct` until #288 was deployed (README 「行動ログ」): on the pick day it was deployed, those are in `other`.
      - When nothing is wrong, 「問題なし」 in one line is the answer.
      - When the same kind of problem was found in three or more of the last seven reports' checks, treat it as a new proposal under **機能** below (new by the same test as there: not an open Issue, not an earlier proposal, not declined by the owner).
 
-     The rows, with `<day>` the pick day being checked, and the count, with `<day>` yesterday's pick day as above (both YYYY-MM-DD; one statement per call of the data script):
+     The rows, with `<day>` the pick day being checked, and the numbers, with `<day>` yesterday's pick day as above (both YYYY-MM-DD; one statement per call of the data script):
 
      ```sql
      select p.day, p.position, p.article_id, a.title_ja, a.source, a.lang, a.char_count from picks p join articles a on a.id = p.article_id where p.day = '<day>' order by p.position
-     select count(distinct e.article_id) as opened from events e join picks p on p.article_id = e.article_id where p.day = '<day>' and e.type = 'open' and e.source = 'picks' and e.env = 'production' and to_char(e.created_at at time zone 'Asia/Tokyo' - interval '6 hours', 'YYYY-MM-DD') = p.day
+     select (select count(*) from picks where day = '<day>') as picks, count(f.article_id) as opened, count(*) filter (where f.source = 'picks') as from_row, count(*) filter (where f.source = 'push') as from_push, count(*) filter (where f.source is distinct from 'picks' and f.source is distinct from 'push') as other from (select distinct on (e.article_id) e.article_id, e.source from events e join picks p on p.article_id = e.article_id and p.day = '<day>' where e.type = 'open' and e.env = 'production' and e.props->>'automated' is null and to_char(e.created_at at time zone 'Asia/Tokyo' - interval '6 hours', 'YYYY-MM-DD') = p.day order by e.article_id, e.created_at) f
      ```
    - **フィード**: only what changed since the last report: a feed that broke, a proposal the owner acted on and what it did to the numbers. A review of every feed only when the last one in the reports is more than seven days old.
    - **機能**: the one thing that most gets in the way of reading now, with a proposal, when it is new. Not new: an open Issue covers it, an earlier report proposed it, or the owner declined it (a closed `curator` Issue with no merged PR). "Nothing new today" is a good answer and the usual one; a proposal every morning would only teach the owner to skip them.
@@ -36,7 +36,7 @@ This run only reads: the code, the Issues and the production data. It changes no
    ## M/D（曜日）
 
    ### アプリの今朝の 5 本
-   - M/D の分（前日 M/D の 5 本はアプリの行から N 本開いた）: 問題なし。
+   - M/D の分（前日 M/D の n 本のうち N 本を開いた。行から a・通知から b・ほか c）: 問題なし。
    (or, when something is wrong, one or two lines on what: 「<id> は本文が空」「5 本中 3 本が HN、4 本が英語」. Three or more times in seven reports makes it a proposal under 提案.)
 
    ### 読まれ方
