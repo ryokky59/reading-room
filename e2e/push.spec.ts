@@ -28,6 +28,8 @@ const titleOf = (n: number, total = 5) => `今朝の ${total} 本（${n}/${total
 /** Where a notification opens: its article. */
 const ARTICLE_URL = /^\/articles\/(\d+)\?from=push$/;
 const idOf = (url: string) => Number(ARTICLE_URL.exec(url)![1]);
+/** The article id in the page's URL. */
+const openId = (page: Page) => Number(/\/articles\/(\d+)/.exec(page.url())![1]);
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const pushSection = (page: Page) => page.getByRole("region", { name: "通知", exact: true });
@@ -245,6 +247,23 @@ test.describe("ボードを開く (/?from=push、読めない通知の行き先)
     await expect(page).toHaveURL("/");
     await new Promise((r) => setTimeout(r, 500));
     expect(sent.filter((e) => (e.props as Record<string, unknown>).from === "push")).toHaveLength(1);
+  });
+
+  test("読み込み直さずにボードの列の行から開いた記事の open は board で、push にならない", async ({ page }) => {
+    // A row of its own (e2e/seed.mts): opening it takes it off the Board.
+    const title = "E2E 通知の後の列 1";
+    const visitSent = page.waitForRequest(isVisit);
+    await page.goto("/?from=push");
+    expect(JSON.parse((await visitSent).postData()!).props).toMatchObject({ from: "push" });
+    await expect(page).toHaveURL("/");
+
+    const opening = page.waitForRequest((r) => isActivity(r, "open"));
+    await page
+      .getByRole("region", { name: "E2E 通知の後の列", exact: true })
+      .getByRole("link", { name: new RegExp(title) })
+      .click();
+    await expect(heading(page)).toHaveText(title);
+    expect(JSON.parse((await opening).postData()!)).toMatchObject({ articleId: openId(page), source: "board" });
   });
 
   test("スマホ: ホーム画面アプリで開いてもボードの先頭に 5 本が出て、URL から from が消える @mobile", async ({ page }) => {
@@ -565,7 +584,7 @@ test.describe("鍵あり", () => {
   test.describe("通知を押すと記事が開く", () => {
     const PHONE = { width: 390, height: 844 };
     for (const viewport of [PHONE, { width: 1000, height: 800 }, { width: 1280, height: 800 }]) {
-      test(`その記事が出て visit の props.from が push になり、URL から from が消える。再読み込み・戻る・進むで from の付いた visit は増えない (${viewport.width}×${viewport.height})`, async ({ page }) => {
+      test(`その記事が出て open の source と visit の props.from が push になり、URL から from が消える。再読み込みの open は direct で、再読み込み・戻る・進むで push は増えず、次の回の通知の記事でまた push になる (${viewport.width}×${viewport.height})`, async ({ page }) => {
         const sub = subscription(201);
         await save(page, sub);
         expect(await runPush(page, jst(today(), "15:30"), false)).toMatchObject({ slot: 3, sent: 1 });
@@ -579,9 +598,13 @@ test.describe("鍵あり", () => {
 
         await page.setViewportSize(viewport);
         const sent: Record<string, unknown>[] = [];
+        const opens: Record<string, unknown>[] = [];
         page.on("request", (r) => {
           if (isVisit(r)) sent.push(JSON.parse(r.postData()!));
+          if (isActivity(r, "open")) opens.push(JSON.parse(r.postData()!));
         });
+        const fromPushVisits = () => sent.filter((e) => (e.props as Record<string, unknown>).from === "push");
+        const pushOpens = () => opens.filter((e) => e.source === "push");
         await page.goto("/feeds");
         await expect.poll(() => sent.length).toBe(1);
 
@@ -592,34 +615,89 @@ test.describe("鍵あり", () => {
           screen: "article",
           props: { via: "load", nav: "navigate", from: "push" },
         });
-        // As any article URL opened directly (README 「行動ログ」).
-        expect(JSON.parse((await opening).postData()!)).toMatchObject({ articleId: id, source: "direct" });
+        // Opened from the notification (README 「行動ログ」).
+        expect(JSON.parse((await opening).postData()!)).toMatchObject({ articleId: id, source: "push" });
         await expect(heading(page)).toHaveText(TITLES[2]);
         await expect(page).toHaveURL(`/articles/${id}`);
 
+        // A reload is opened directly, as any article URL.
         const reloaded = page.waitForRequest(isVisit);
+        const reopening = page.waitForRequest((r) => isActivity(r, "open"));
         await page.reload();
         expect(JSON.parse((await reloaded).postData()!).props).toEqual({ via: "load", nav: "reload", automated: true });
+        expect(JSON.parse((await reopening).postData()!)).toMatchObject({ articleId: id, source: "direct" });
         await expect(heading(page)).toHaveText(TITLES[2]);
         await expect(page).toHaveURL(`/articles/${id}`);
 
+        // Back and forward may send an open or none (the back/forward cache): never another push.
         await page.goBack();
         await expect(page).toHaveURL("/feeds");
         await page.goForward();
         await expect(page).toHaveURL(`/articles/${id}`);
         await expect(heading(page)).toHaveText(TITLES[2]);
         await new Promise((r) => setTimeout(r, 500));
-        expect(sent.filter((e) => (e.props as Record<string, unknown>).from === "push")).toHaveLength(1);
+        expect(fromPushVisits()).toHaveLength(1);
+        expect(pushOpens()).toHaveLength(1);
         expect(await overflowsX(page)).toBe(false);
+
+        // The next slot's notification, another article: its open is push again, and so is its visit.
+        const { url: next } = await runPush(page, jst(today(), "18:30"));
+        expect(next).toMatch(ARTICLE_URL);
+        const nextOpening = page.waitForRequest((r) => isActivity(r, "open"));
+        await page.goto(next);
+        expect(JSON.parse((await nextOpening).postData()!)).toMatchObject({ articleId: idOf(next), source: "push" });
+        await expect(heading(page)).toHaveText(TITLES[3]);
+        await expect(page).toHaveURL(`/articles/${idOf(next)}`);
+        await expect.poll(() => fromPushVisits().length).toBe(2);
+        expect(pushOpens()).toHaveLength(2);
       });
     }
+
+    test("1000×800: 通知から開いた記事の横の一覧で別の記事を開くと、その open は push でなく、通知を経ずに開いた記事の横から開いた時と同じ", async ({ page }) => {
+      await save(page, subscription(201));
+      const { url } = await runPush(page, jst(today(), "15:30"));
+      const id = idOf(url);
+      await page.setViewportSize({ width: 1000, height: 800 });
+      // The list beside the article (the article's URL has no filter: every site's unread).
+      const cards = page.getByRole("list", { name: "記事", exact: true }).getByRole("listitem");
+
+      /** Loads `path` (the article), then opens the first card beside it; returns that open. */
+      async function openBeside(path: string) {
+        const first = page.waitForRequest((r) => isActivity(r, "open"));
+        await page.goto(path);
+        await expect(heading(page)).toHaveText(TITLES[2]);
+        const loaded = JSON.parse((await first).postData()!);
+        const card = cards.filter({ hasNot: page.getByRole("heading", { name: TITLES[2], exact: true }) }).first();
+        await expect(card).toBeVisible();
+        // The list has come, and the URL is the article's again.
+        await expect(page).toHaveURL(`/articles/${id}`);
+        const title = (await card.getByRole("heading").textContent())!.trim();
+        const opening = page.waitForRequest((r) => isActivity(r, "open"));
+        await card.getByRole("link").click();
+        await expect(heading(page)).toHaveText(title);
+        const beside = JSON.parse((await opening).postData()!);
+        expect(beside.articleId).toBe(openId(page));
+        return { loaded, beside };
+      }
+
+      // Without the notification: the article's URL as typed.
+      const typed = await openBeside(`/articles/${id}`);
+      expect(typed.loaded).toMatchObject({ articleId: id, source: "direct" });
+      // From the notification: only the article it opened is push.
+      const pushed = await openBeside(url);
+      expect(pushed.loaded).toMatchObject({ articleId: id, source: "push" });
+      expect(pushed.beside.source).not.toBe("push");
+      expect(pushed.beside.source).toBe(typed.beside.source);
+    });
 
     test("スマホ: ホーム画面アプリで通知の記事が開き、URL から from が消える @mobile", async ({ page }) => {
       await save(page, subscription(201));
       const { url } = await runPush(page, jst(today(), "09:30"));
       const visitSent = page.waitForRequest(isVisit);
+      const opening = page.waitForRequest((r) => isActivity(r, "open"));
       await page.goto(url);
       expect(JSON.parse((await visitSent).postData()!)).toMatchObject({ screen: "article", props: { from: "push" } });
+      expect(JSON.parse((await opening).postData()!)).toMatchObject({ articleId: idOf(url), source: "push" });
       await expect(heading(page)).toHaveText(TITLES[0]);
       await expect(page).toHaveURL(`/articles/${idOf(url)}`);
     });

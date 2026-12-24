@@ -105,8 +105,9 @@ let pendingSource: OpenSource | null = null;
 
 /**
  * Says how the article about to be opened was chosen, for the ones the screen before cannot tell:
- * `next` after 読了 / スキップ, `key` for j / k, `picks` for a row of 「今朝の N 本」. Call it just
- * before router.push to that article, or as its link is clicked.
+ * `next` after 読了 / スキップ, `key` for j / k, `picks` for a row of 「今朝の N 本」, `push` for the
+ * article a page load from the morning's notification shows (watchVisits). Call it just before
+ * router.push to that article, or as its link is clicked.
  */
 export function markOpenSource(source: OpenSource) {
   pendingSource = source;
@@ -183,7 +184,8 @@ let hiddenAt: number | null = null;
 /**
  * Sends `visit` once per page load (with `from: "push"` when the URL has `from=push`), and again
  * whenever the tab shows after RETURN_AFTER_MS or more hidden (also on a return from the
- * back/forward cache). Call it from an effect; it returns
+ * back/forward cache). Call it from an effect before noteScreen's (ActivityLog): a load of an
+ * article's URL with `from=push` marks that article's `open` as `push`. It returns
  * the cleanup. The hidden time is measured with Date.now(): performance.now() stands still while
  * some phones sleep. Not tied to an article: a visit is not a view.
  */
@@ -199,6 +201,10 @@ export function watchVisits() {
     const fromPush = new URLSearchParams(location.search).get("from") === "push";
     const props: Record<string, unknown> = nav ? { via: "load", nav } : { via: "load" };
     track("visit", { props: markAutomated(fromPush ? { ...props, from: "push" } : props) });
+    // The notification opens its article (lib/push.ts): this load's first noteScreen, right after,
+    // takes the mark for that article's `open`. Loaded on the Board instead (a notification whose
+    // article cannot be read), nothing is marked, so an article opened from there is not `push`.
+    if (fromPush && articleIdOf(location.pathname) !== null) markOpenSource("push");
   }
   function onHide() {
     hiddenAt ??= Date.now();
