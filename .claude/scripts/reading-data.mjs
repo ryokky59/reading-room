@@ -28,6 +28,8 @@ try {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 60_000,
+    // Without a login, fail at once rather than start a browser sign-in (see neon-login.sh).
+    env: { ...process.env, CI: "1" },
   }).trim();
 } catch (err) {
   console.error("Could not get the connection string. The owner may need to run `npx neonctl auth`.");
