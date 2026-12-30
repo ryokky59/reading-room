@@ -21,7 +21,7 @@ Work is tracked as GitHub Issues in `ryokky59/reading-room` and moves through la
 
 Rules:
 
-- What to read from and what to build next is proposed by the `curator` agent, from the owner's reading data (read-only, through `.claude/scripts/reading-data.mjs`). Each proposal names the option it recommends, so it can be built without waiting; the owner can still stop or change it on the Issue. A second Orca automation runs it at 6:00 every morning by `.claude/automation/morning-report.md`: a report on the `report` Issue, and at most one new `idea` Issue.
+- What to read from and what to build next is proposed by the `curator` agent, from the owner's reading data (read-only, through `.claude/scripts/reading-data.mjs`). Each proposal names the option it recommends, so it can be built without waiting; the owner can still stop or change it on the Issue. A second Orca automation runs it at 7:00 every morning by `.claude/automation/morning-report.md`: a report on the `report` Issue, and at most one new `idea` Issue.
 - Issues are drafted by the `planner` agent, including small follow-ups from a review.
 - One Issue, one branch, one PR. Branch names are `issue-<number>-<short-slug>`.
 - Never push to `main` directly. A PR is merged once the reviewer's 判定 is マージしてよい and every check passes, under the conditions in `.claude/automation/pick-issue.md` step 5: by the automation, or by the session that ran `/dev`. The developer and reviewer agents themselves do not merge.
