@@ -33,7 +33,7 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron
 3. 環境変数 `ANTHROPIC_API_KEY`、`CRON_SECRET` を Production に追加する。
 4. スキーマを作る: `npx vercel env pull .env.production.local` のあと `DATABASE_URL=... npx drizzle-kit migrate` を実行する。
 5. Settings → Deployment Protection で Vercel Authentication を「All Deployments」にする。アプリ自体にはログイン機能がなく、本番も含めてこれで守る(cron はそのまま動く)。
-6. `npx vercel deploy --prod` でデプロイする。cron は `vercel.json` で設定済み。Hobby プランの cron は1日1回までなので、時刻をずらした24本を並べて毎時取得にしている(実行時刻は ±59 分ずれる)。
+6. `npx vercel deploy --prod` でデプロイする。cron は `vercel.json` で設定済み。Hobby プランの cron は1日1回までなので、時刻をずらした24本を並べて毎時取得にしている(Hobby の cron は指定した時台のどこかで動く。`0 21 * * *` なら 21:00〜21:59 UTC で、早まることはなく、遅れは最大 59 分)。
 
 スマホではブラウザで開いて「ホーム画面に追加」するとアプリのように使える。
 
@@ -51,7 +51,7 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron
 「今朝の 5 本」を 1 本ずつ、1 日 5 回に分けてスマホのホーム画面アプリに通知する(Web Push、#274・#286)。押すとその記事が `/articles/<id>?from=push` で開く。
 
 - **オン・オフ**: 「フィード」タブの「通知」で端末ごとに切り替える。オンにすると通知の許可を求め、ブラウザの購読(PushSubscription)を `POST /api/push` で `push_subscriptions` に保存する。オフにすると `DELETE /api/push` でその行を消し、購読も解く。iPhone ではホーム画面に追加したアプリ(iOS 16.4 以上)でだけ使える。
-- **送る時**: JST の 9・12・15・18・21 時台の 5 回で、1 回目に 1 本目、2 回目に 2 本目と、`picks.position` の順に 1 本ずつ送る。回の時間は、その回の時刻から次の回の時刻の前まで(9:00〜11:59、12:00〜14:59、15:00〜17:59、18:00〜20:59、21:00〜22:59)。毎時の cron(`/api/cron`)が、今朝の 5 本を選んだ後、フィードの取得の前に、今の回について次のすべてを満たす時に送る(Hobby の cron は時刻がずれるので、回の時間の中の最初の cron で送る)。その購読にその日(JST 6:00 で切り替わる)のこの回をまだ送っていない(`last_sent_day` と、その日の何回目まで送ったかの `last_sent_slot`)・その日の picks にこの回の分がある(5 本より少ない日は、ある分の回だけ)・この回の記事をその日の 6:00 から本番で人が開いていない(`type = 'open'` で `props->>'automated' IS NULL`。判定は `src/lib/push.ts` の `openedOn`。サーバーが行動ログを書くのと同じ `env` の行だけを見るので、本番では `env = 'production'`)。アプリを開いた日も残りの回を送る。回を丸ごと逃した時(その回の時間に cron が来なかった、記事がもう開かれていた)は、その回は送らず、後の回でまとめて送らない。
+- **送る時**: JST の 9・12・15・18・21 時台の 5 回で、1 回目に 1 本目、2 回目に 2 本目と、`picks.position` の順に 1 本ずつ送る。回の時間は、その回の時刻から次の回の時刻の前まで(9:00〜11:59、12:00〜14:59、15:00〜17:59、18:00〜20:59、21:00〜22:59)。毎時の cron(`/api/cron`)が、今朝の 5 本を選んだ後、フィードの取得の前に、今の回について次のすべてを満たす時に送る(Hobby の cron は指定した時台のどこかで動き、最大 59 分遅れるので、回の時間の中の最初の cron で送る)。その購読にその日(JST 6:00 で切り替わる)のこの回をまだ送っていない(`last_sent_day` と、その日の何回目まで送ったかの `last_sent_slot`)・その日の picks にこの回の分がある(5 本より少ない日は、ある分の回だけ)・この回の記事をその日の 6:00 から本番で人が開いていない(`type = 'open'` で `props->>'automated' IS NULL`。判定は `src/lib/push.ts` の `openedOn`。サーバーが行動ログを書くのと同じ `env` の行だけを見るので、本番では `env = 'production'`)。アプリを開いた日も残りの回を送る。回を丸ごと逃した時(その回の時間に cron が来なかった、記事がもう開かれていた)は、その回は送らず、後の回でまとめて送らない。
 - **中身**: 題は「今朝の N 本（n/N）」(N はその日の本数、n は何本目)、本文はその記事の題名(日本語の題があればそれ)。押すと `/articles/<id>?from=push` が開く(下の「行動ログ」の `visit` に `from: "push"` が付き、その記事の `open` は `source` が `push` になる。#288 の本番デプロイより前の `open` は `direct`)。`tag` は日付と何本目か(`picks-<日付>-<n>`)で、前の回の通知を次の回が消さない。TTL は送った日の 24:00(JST)までで、日をまたいで届かない。
 - **失敗**: プッシュサービスが 404/410 を返した購読(端末が購読をやめた)は `failed_at` を入れて以後送らない(行は消さない。オンにし直すと戻る)。それ以外の失敗は 403/401 も含めてログに出し、`failed_at` は入れず、同じ回の時間の中なら次の cron でやり直す(回の時間を過ぎたら、その回の分は送らず次の回へ進む)。403 は鍵の違う購読(下の「鍵」の 4)にも、サーバーの署名の誤り(`VAPID_SUBJECT`・鍵の形式・時計のずれ)にも返るので、後者を直せば次の回から届くようにしている(#276)。通知の処理が失敗しても cron は取得を続ける。
 - **確かめる**: `curl -H "Authorization: Bearer $CRON_SECRET" "<URL>/api/cron?only=push&dry=1"` が、送る先の数(`targets`)・題・本文、何回目か(`slot`)、送らない時はその理由(`skipped`: `no-keys` / `outside-hours` / `no-subscriptions` / `already-sent`(この回は送った) / `no-picks`(その日の picks が無い) / `no-more-picks`(この回の分が無い) / `opened`(この回の記事を人がもう開いた))を返す。`at=<ISO 時刻>` で時刻を変えられる。`dry=1` を外すと本当に送る。
